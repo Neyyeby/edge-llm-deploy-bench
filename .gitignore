@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Build
+build/
+cmake-build-*/
+*.o
+*.so
+*.a
+
+# Models
+models/
+*.gguf
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.engine
+
+# Outputs
+outputs/logs/*
+outputs/benchmark/*
+outputs/profiling/*
+outputs/reports/*
+
+# Keep output dirs
+!outputs/logs/.gitkeep
+!outputs/benchmark/.gitkeep
+!outputs/profiling/.gitkeep
+!outputs/reports/.gitkeep
+
+# Editor
+.vscode/
+.idea/
+
+# System
+.DS_Store
