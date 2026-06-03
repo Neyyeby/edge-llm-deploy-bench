@@ -2,7 +2,7 @@
 
 ## 1. 项目名称
 
-**EdgeLLM-DeployBench：Jetson 端侧大模型量化部署与性能评测系统**
+### EdgeLLM-DeployBench：Jetson 端侧大模型量化部署与性能评测系统
 
 本项目面向端侧大模型部署场景，基于 **NVIDIA Jetson Orin Nano** 构建一个可复现、可测试、可分析、可扩展的 LLM 部署与 benchmark 工程，用于系统评估小型大语言模型在边缘 SoC 上的运行能力、量化效果、资源占用和性能瓶颈。
 
@@ -42,13 +42,13 @@
 
 与 YOLO 项目相比，LLM 推理具有明显不同的系统特征：
 
-| 对比项  | YOLO / CNN 推理                  | LLM 推理                                            |
-| ---- | ------------------------------ | ------------------------------------------------- |
-| 典型输入 | 图像 / 视频帧                       | 文本 token 序列                                       |
-| 典型输出 | 检测框 / 分类结果                     | 自回归生成 token                                       |
-| 主要瓶颈 | 卷积计算、图像预处理、后处理                 | 权重读取、KV Cache、内存带宽、token 调度                       |
-| 推理形态 | 单次前向，输入输出相对固定                  | Prefill + Decode，多步自回归                            |
-| 性能指标 | FPS、latency、GPU 利用率            | TTFT、TPOT、tok/s、KV Cache、显存占用                     |
+| 对比项   | YOLO / CNN 推理                      | LLM 推理                                                |
+| -------- | ------------------------------------ | ------------------------------------------------------- |
+| 典型输入 | 图像 / 视频帧                        | 文本 token 序列                                         |
+| 典型输出 | 检测框 / 分类结果                    | 自回归生成 token                                        |
+| 主要瓶颈 | 卷积计算、图像预处理、后处理         | 权重读取、KV Cache、内存带宽、token 调度                |
+| 推理形态 | 单次前向，输入输出相对固定           | Prefill + Decode，多步自回归                            |
+| 性能指标 | FPS、latency、GPU 利用率             | TTFT、TPOT、tok/s、KV Cache、显存占用                   |
 | 优化重点 | TensorRT、CUDA 预处理、NMS、pipeline | 量化、KV Cache、GPU offload、batching、memory bandwidth |
 
 因此，本项目的重点不是重新做一个应用层 Demo，而是建立一套完整的 **端侧 LLM 部署评测工程体系**。
@@ -160,29 +160,29 @@ llama.cpp 支持 CPU-only 和 GPU offload。Jetson Orin Nano 具有 ARM CPU 与 
 
 项目需要形成自动化 benchmark 流程，至少记录以下指标：
 
-| 指标                | 含义                                    |
-| ----------------- | ------------------------------------- |
-| model_name        | 模型名称                                  |
-| model_size        | 模型文件大小                                |
-| quant_type        | 量化格式                                  |
-| backend           | 推理后端，例如 CPU / CUDA                    |
-| n_gpu_layers      | GPU offload 层数                        |
-| context_size      | 上下文长度                                 |
-| prompt_tokens     | 输入 token 数                            |
-| generated_tokens  | 输出 token 数                            |
-| prefill_tok_per_s | Prefill 阶段吞吐                          |
-| decode_tok_per_s  | Decode 阶段吞吐                           |
-| TTFT              | Time To First Token，首 token 延迟        |
+| 指标              | 含义                                           |
+| ----------------- | ---------------------------------------------- |
+| model_name        | 模型名称                                       |
+| model_size        | 模型文件大小                                   |
+| quant_type        | 量化格式                                       |
+| backend           | 推理后端，例如 CPU / CUDA                      |
+| n_gpu_layers      | GPU offload 层数                               |
+| context_size      | 上下文长度                                     |
+| prompt_tokens     | 输入 token 数                                  |
+| generated_tokens  | 输出 token 数                                  |
+| prefill_tok_per_s | Prefill 阶段吞吐                               |
+| decode_tok_per_s  | Decode 阶段吞吐                                |
+| TTFT              | Time To First Token，首 token 延迟             |
 | TPOT              | Time Per Output Token，平均每个输出 token 延迟 |
-| total_latency     | 总生成耗时                                 |
-| peak_memory       | 峰值内存占用                                |
-| cpu_usage         | CPU 使用情况                              |
-| gpu_usage         | GPU 使用情况                              |
-| power             | 功耗                                    |
-| temperature       | 温度                                    |
-| oom_status        | 是否 OOM                                |
-| stability         | 是否稳定运行                                |
-| notes             | 额外说明                                  |
+| total_latency     | 总生成耗时                                     |
+| peak_memory       | 峰值内存占用                                   |
+| cpu_usage         | CPU 使用情况                                   |
+| gpu_usage         | GPU 使用情况                                   |
+| power             | 功耗                                           |
+| temperature       | 温度                                           |
+| oom_status        | 是否 OOM                                       |
+| stability         | 是否稳定运行                                   |
+| notes             | 额外说明                                       |
 
 最终 benchmark 结果需要以结构化形式保存，例如：
 

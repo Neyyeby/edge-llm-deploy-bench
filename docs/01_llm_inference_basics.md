@@ -553,10 +553,10 @@ Jetson Orin Nano 内存有限，因此需要关注：
 
 一个任务可能主要受两种因素限制：
 
-| 类型            | 含义                    |
-| ------------- | --------------------- |
-| compute-bound | 主要瓶颈是计算能力，例如 FLOPS 不够 |
-| memory-bound  | 主要瓶颈是内存访问速度，例如带宽不够    |
+| 类型          | 含义                                 |
+| ------------- | ------------------------------------ |
+| compute-bound | 主要瓶颈是计算能力，例如 FLOPS 不够  |
+| memory-bound  | 主要瓶颈是内存访问速度，例如带宽不够 |
 
 YOLO / CNN 推理常常更偏 compute-bound，尤其是卷积和矩阵计算较多。
 
@@ -611,14 +611,14 @@ FP16 -> INT4
 
 在 GGUF / llama.cpp 生态中，常见量化格式包括：
 
-| 格式     | 大致特点             |
-| ------ | ---------------- |
-| F16    | 精度高，体积大，内存占用高    |
+| 格式   | 大致特点                    |
+| ------ | --------------------------- |
+| F16    | 精度高，体积大，内存占用高  |
 | Q8_0   | 接近原始精度，体积比 F16 小 |
-| Q6_K   | 精度与压缩率折中         |
-| Q5_K_M | 常见折中格式           |
-| Q4_K_M | 端侧常用，压缩明显        |
-| Q4_0   | 更激进，可能质量下降更明显    |
+| Q6_K   | 精度与压缩率折中            |
+| Q5_K_M | 常见折中格式                |
+| Q4_K_M | 端侧常用，压缩明显          |
+| Q4_0   | 更激进，可能质量下降更明显  |
 
 ### 16.3 为什么量化适合端侧部署
 
@@ -732,8 +732,8 @@ tok/s 表示每秒处理或生成多少 token。
 
 需要区分：
 
-| 指标            | 含义             |
-| ------------- | -------------- |
+| 指标          | 含义                 |
+| ------------- | -------------------- |
 | prefill tok/s | 输入 prompt 处理速度 |
 | decode tok/s  | 输出 token 生成速度  |
 | overall tok/s | 整体平均速度         |
@@ -850,17 +850,17 @@ Jetson Orin Nano 上部署 LLM，需要重点关注：
 
 ## 22. 与 YOLO TensorRT 项目的区别
 
-| 维度   | YOLO TensorRT 项目       | EdgeLLM-DeployBench 项目                   |
-| ---- | ---------------------- | ---------------------------------------- |
-| 模型类型 | CNN / Object Detection | Decoder-only LLM                         |
-| 输入   | 图像 / 视频                | 文本 token                                 |
-| 输出   | bounding boxes         | generated tokens                         |
+| 维度     | YOLO TensorRT 项目         | EdgeLLM-DeployBench 项目                      |
+| -------- | -------------------------- | --------------------------------------------- |
+| 模型类型 | CNN / Object Detection     | Decoder-only LLM                              |
+| 输入     | 图像 / 视频                | 文本 token                                    |
+| 输出     | bounding boxes             | generated tokens                              |
 | 推理方式 | 单次前向                   | 自回归生成                                    |
-| 部署后端 | TensorRT Runtime       | llama.cpp / GGUF / CUDA backend          |
-| 关键优化 | CUDA 预处理、NMS、pipeline  | 量化、KV Cache、GPU offload、memory bandwidth |
-| 指标   | FPS、latency            | TTFT、TPOT、tok/s、memory、power             |
-| 工程重点 | 实时视频流                  | 端侧 LLM benchmark 与 profiling             |
-| 面试价值 | 视觉端侧部署                 | 大模型端侧部署 / AI Infra                       |
+| 部署后端 | TensorRT Runtime           | llama.cpp / GGUF / CUDA backend               |
+| 关键优化 | CUDA 预处理、NMS、pipeline | 量化、KV Cache、GPU offload、memory bandwidth |
+| 指标     | FPS、latency               | TTFT、TPOT、tok/s、memory、power              |
+| 工程重点 | 实时视频流                 | 端侧 LLM benchmark 与 profiling               |
+| 面试价值 | 视觉端侧部署               | 大模型端侧部署 / AI Infra                     |
 
 ---
 
@@ -868,14 +868,14 @@ Jetson Orin Nano 上部署 LLM，需要重点关注：
 
 端侧 LLM 部署和云端 LLM serving 关注点不同。
 
-| 维度   | 端侧 LLM                              | 云端 LLM Serving                           |
-| ---- | ----------------------------------- | ---------------------------------------- |
-| 设备   | Jetson / RK / 手机 / AI PC            | A100 / H100 / GPU 集群                     |
-| 核心限制 | 内存、功耗、温度、算力有限                       | 高并发、吞吐、调度、成本                             |
+| 维度     | 端侧 LLM                              | 云端 LLM Serving                           |
+| -------- | ------------------------------------- | ------------------------------------------ |
+| 设备     | Jetson / RK / 手机 / AI PC            | A100 / H100 / GPU 集群                     |
+| 核心限制 | 内存、功耗、温度、算力有限            | 高并发、吞吐、调度、成本                   |
 | 典型框架 | llama.cpp、MLC-LLM、TensorRT Edge-LLM | vLLM、TensorRT-LLM、TGI                    |
-| 优化重点 | 量化、offload、模型压缩                     | PagedAttention、Continuous Batching、TP/PP |
-| 指标   | tok/s、功耗、温度、可部署性                    | QPS、TTFT、TPOT、吞吐、SLA                     |
-| 职业方向 | 端侧 AI Infra / SoC 部署                | 云端 AI Infra / LLM serving                |
+| 优化重点 | 量化、offload、模型压缩               | PagedAttention、Continuous Batching、TP/PP |
+| 指标     | tok/s、功耗、温度、可部署性           | QPS、TTFT、TPOT、吞吐、SLA                 |
+| 职业方向 | 端侧 AI Infra / SoC 部署              | 云端 AI Infra / LLM serving                |
 
 本项目优先服务端侧岗位，但其中的 Prefill、Decode、KV Cache、量化、benchmark 方法，也为后续学习 vLLM / TensorRT-LLM 打基础。
 
