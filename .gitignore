@@ -39,3 +39,7 @@ outputs/reports/*
 
 # System
 .DS_Store
+
+# Third-party source code
+third_party/llama.cpp/
+third_party/*/build/
