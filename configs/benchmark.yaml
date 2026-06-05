@@ -1,0 +1,40 @@
+# EdgeLLM-DeployBench benchmark config
+#
+# This file records the benchmark plan.
+# The actual first-run benchmark is executed by scripts/run_llama_bench.sh.
+
+runtime:
+  backend: llama.cpp
+  binary: third_party/llama.cpp/build/bin/llama-bench
+  device: Jetson Orin Nano
+  cuda_arch: 87
+
+benchmark:
+  repeats: 3
+  timeout_seconds: 900
+
+tests:
+  prompt_processing_tokens: 512
+  token_generation_tokens: 128
+  context_size: 2048
+
+cases:
+  - name: qwen05b_q4_gpu
+    model: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+    n_gpu_layers: 99
+    purpose: first GPU baseline
+
+  - name: qwen05b_q4_cpu
+    model: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+    n_gpu_layers: 0
+    purpose: CPU-only comparison
+
+  - name: qwen05b_q8_gpu
+    model: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q8_0.gguf
+    n_gpu_layers: 99
+    purpose: quantization comparison
+
+  - name: qwen15b_q4_gpu
+    model: /home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf
+    n_gpu_layers: 99
+    purpose: larger model comparison
