@@ -1,0 +1,20 @@
+============================================================
+ llama-cli one-shot run
+============================================================
+[info] PROJECT_ROOT    = /home/seeed/workspaces/edge-llm-deploy-bench
+[info] LLAMA_CLI       = /home/seeed/workspaces/edge-llm-deploy-bench/third_party/llama.cpp/build/bin/llama-cli
+[info] MODEL_PATH      = /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+[info] PROMPT_FILE     = /home/seeed/workspaces/edge-llm-deploy-bench/prompts/short_zh.txt
+[info] N_GPU_LAYERS    = 99
+[info] CTX_SIZE        = 512
+[info] N_PREDICT       = 32
+[info] TEMP            = 0
+[info] TIMEOUT_SECONDS = 180
+[info] LOG_FILE        = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/logs/run_qwen2.5-0.5b-instruct-q4_k_m_ngl99_ctx512_n32_20260605_121335.log
+
+==================== prompt ====================
+请用三句话解释什么是 KV Cache，并说明它为什么能加速大语言模型推理。
+
+==================== llama-cli output ====================
+
+==================== finished ====================

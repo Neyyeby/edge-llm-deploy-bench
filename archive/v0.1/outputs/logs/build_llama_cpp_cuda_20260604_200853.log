@@ -1,0 +1,11 @@
+============================================================
+ Build llama.cpp with CUDA backend
+============================================================
+[info] PROJECT_ROOT     = /home/seeed/workspaces/edge-llm-deploy-bench
+[info] THIRD_PARTY_ROOT = /home/seeed/third_party
+[info] LLAMA_CPP_DIR    = /home/seeed/third_party/llama.cpp
+[info] JOBS             = 4
+[info] CUDA_ARCH        = 87
+
+[info] cloning llama.cpp...
+正克隆到 '/home/seeed/third_party/llama.cpp'...

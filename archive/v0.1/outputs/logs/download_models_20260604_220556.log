@@ -1,0 +1,73 @@
+============================================================
+ Download GGUF models for EdgeLLM-DeployBench
+============================================================
+[info] MODEL_ROOT = /home/seeed/models/llm
+
+
+==================== hf version ====================
+Usage: hf [OPTIONS] COMMAND [ARGS]...
+
+  Hugging Face Hub CLI
+
+Options:
+  --install-completion  Install completion for the current shell.
+  --show-completion     Show completion for the current shell, to copy it or
+                        customize the installation.
+  -h, --help            Show this message and exit.
+
+Main commands:
+  auth                 Manage authentication (login, logout, etc.).
+  buckets              Commands to interact with buckets.
+  cache                Manage local cache directory.
+  collections          Interact with collections on the Hub.
+  datasets             Interact with datasets on the Hub.
+  discussions          Manage discussions and pull requests on the Hub.
+  download             Download files from the Hub.
+  endpoints            Manage Hugging Face Inference Endpoints.
+  extensions           Manage hf CLI extensions. [alias: ext]
+
+==================== disk before download ====================
+文件系统        大小  已用  可用 已用% 挂载点
+/dev/nvme0n1p1  233G  162G   60G   74% /
+4.0K	/home/seeed/models/llm
+12K	/home/seeed/.cache/huggingface
+
+==================== show available Qwen0.5B GGUF files ====================
+Usage: hf repo [OPTIONS] COMMAND [ARGS]...
+Try 'hf repo --help' for help.
+
+Error: No such command 'files'.
+
+Available commands for 'hf repo':
+  branch                         Manage branches for a repo on the Hub.
+  create                         Create a new repo on the Hub.
+  delete                         Delete a repo from the Hub.
+  delete-files                   Delete files from a repo on the Hub.
+  duplicate                      Duplicate a repo on the Hub (model, dataset, or Space).
+  list                           List all repos (models, datasets, spaces, buckets) with storage info.
+  move                           Move a repository from a namespace to another namespace.
+  settings                       Update the settings of a repository.
+  tag                            Manage tags for a repo on the Hub.
+
+Run 'hf repo --help' for full details.
+
+==================== show available Qwen1.5B GGUF files ====================
+Usage: hf repo [OPTIONS] COMMAND [ARGS]...
+Try 'hf repo --help' for help.
+
+Error: No such command 'files'.
+
+Available commands for 'hf repo':
+  branch                         Manage branches for a repo on the Hub.
+  create                         Create a new repo on the Hub.
+  delete                         Delete a repo from the Hub.
+  delete-files                   Delete files from a repo on the Hub.
+  duplicate                      Duplicate a repo on the Hub (model, dataset, or Space).
+  list                           List all repos (models, datasets, spaces, buckets) with storage info.
+  move                           Move a repository from a namespace to another namespace.
+  settings                       Update the settings of a repository.
+  tag                            Manage tags for a repo on the Hub.
+
+Run 'hf repo --help' for full details.
+
+==================== download Qwen/Qwen2.5-0.5B-Instruct-GGUF/qwen2.5-0.5b-instruct-q4_k_m.gguf ====================

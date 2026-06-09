@@ -1,0 +1,65 @@
+============================================================
+ Download GGUF models for EdgeLLM-DeployBench
+============================================================
+[info] MODEL_ROOT = /home/seeed/models/llm
+
+[info] huggingface-cli not found. Installing huggingface_hub...
+Collecting huggingface_hub
+  Downloading huggingface_hub-1.17.0-py3-none-any.whl.metadata (14 kB)
+Collecting click>=8.4.0 (from huggingface_hub)
+  Downloading click-8.4.1-py3-none-any.whl.metadata (2.6 kB)
+Requirement already satisfied: filelock>=3.10.0 in /home/seeed/.local/lib/python3.10/site-packages (from huggingface_hub) (3.20.3)
+Requirement already satisfied: fsspec>=2023.5.0 in /home/seeed/.local/lib/python3.10/site-packages (from huggingface_hub) (2026.1.0)
+Collecting hf-xet<2.0.0,>=1.4.3 (from huggingface_hub)
+  Downloading hf_xet-1.5.0-cp37-abi3-manylinux_2_28_aarch64.whl.metadata (4.9 kB)
+Requirement already satisfied: httpx<1,>=0.23.0 in /home/seeed/.local/lib/python3.10/site-packages (from huggingface_hub) (0.28.1)
+Requirement already satisfied: packaging>=20.9 in /home/seeed/.local/lib/python3.10/site-packages (from huggingface_hub) (25.0)
+Requirement already satisfied: pyyaml>=5.1 in /usr/lib/python3/dist-packages (from huggingface_hub) (5.4.1)
+Requirement already satisfied: tqdm>=4.42.1 in /home/seeed/.local/lib/python3.10/site-packages (from huggingface_hub) (4.67.1)
+Collecting typer<0.26.0,>=0.20.0 (from huggingface_hub)
+  Downloading typer-0.25.1-py3-none-any.whl.metadata (15 kB)
+Requirement already satisfied: typing-extensions>=4.1.0 in /home/seeed/.local/lib/python3.10/site-packages (from huggingface_hub) (4.15.0)
+Requirement already satisfied: anyio in /home/seeed/.local/lib/python3.10/site-packages (from httpx<1,>=0.23.0->huggingface_hub) (4.11.0)
+Requirement already satisfied: certifi in /usr/lib/python3/dist-packages (from httpx<1,>=0.23.0->huggingface_hub) (2020.6.20)
+Requirement already satisfied: httpcore==1.* in /home/seeed/.local/lib/python3.10/site-packages (from httpx<1,>=0.23.0->huggingface_hub) (1.0.9)
+Requirement already satisfied: idna in /usr/lib/python3/dist-packages (from httpx<1,>=0.23.0->huggingface_hub) (3.3)
+Requirement already satisfied: h11>=0.16 in /home/seeed/.local/lib/python3.10/site-packages (from httpcore==1.*->httpx<1,>=0.23.0->huggingface_hub) (0.16.0)
+Collecting shellingham>=1.3.0 (from typer<0.26.0,>=0.20.0->huggingface_hub)
+  Downloading shellingham-1.5.4-py2.py3-none-any.whl.metadata (3.5 kB)
+Requirement already satisfied: rich>=13.8.0 in /home/seeed/.local/lib/python3.10/site-packages (from typer<0.26.0,>=0.20.0->huggingface_hub) (14.2.0)
+Collecting annotated-doc>=0.0.2 (from typer<0.26.0,>=0.20.0->huggingface_hub)
+  Downloading annotated_doc-0.0.4-py3-none-any.whl.metadata (6.6 kB)
+Requirement already satisfied: markdown-it-py>=2.2.0 in /home/seeed/.local/lib/python3.10/site-packages (from rich>=13.8.0->typer<0.26.0,>=0.20.0->huggingface_hub) (4.0.0)
+Requirement already satisfied: pygments<3.0.0,>=2.13.0 in /home/seeed/.local/lib/python3.10/site-packages (from rich>=13.8.0->typer<0.26.0,>=0.20.0->huggingface_hub) (2.19.2)
+Requirement already satisfied: mdurl~=0.1 in /home/seeed/.local/lib/python3.10/site-packages (from markdown-it-py>=2.2.0->rich>=13.8.0->typer<0.26.0,>=0.20.0->huggingface_hub) (0.1.2)
+Requirement already satisfied: exceptiongroup>=1.0.2 in /home/seeed/.local/lib/python3.10/site-packages (from anyio->httpx<1,>=0.23.0->huggingface_hub) (1.3.0)
+Requirement already satisfied: sniffio>=1.1 in /home/seeed/.local/lib/python3.10/site-packages (from anyio->httpx<1,>=0.23.0->huggingface_hub) (1.3.1)
+Downloading huggingface_hub-1.17.0-py3-none-any.whl (671 kB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 671.5/671.5 kB 6.2 MB/s  0:00:00
+Downloading hf_xet-1.5.0-cp37-abi3-manylinux_2_28_aarch64.whl (4.3 MB)
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4.3/4.3 MB 6.8 MB/s  0:00:00
+Downloading typer-0.25.1-py3-none-any.whl (58 kB)
+Downloading annotated_doc-0.0.4-py3-none-any.whl (5.3 kB)
+Downloading click-8.4.1-py3-none-any.whl (116 kB)
+Downloading shellingham-1.5.4-py2.py3-none-any.whl (9.8 kB)
+Installing collected packages: shellingham, hf-xet, click, annotated-doc, typer, huggingface_hub
+
+Successfully installed annotated-doc-0.0.4 click-8.4.1 hf-xet-1.5.0 huggingface_hub-1.17.0 shellingham-1.5.4 typer-0.25.1
+
+[notice] A new release of pip is available: 25.3 -> 26.1.2
+[notice] To update, run: python3 -m pip install --upgrade pip
+
+==================== huggingface-cli version ====================
+[33mWarning: `huggingface-cli` is deprecated and no longer works. Use `hf` instead.
+[0m
+[90mHint: `hf` is already installed! Use it directly.
+[0m
+[90mHint: Examples:
+  hf auth login
+  hf download unsloth/gemma-4-31B-it-GGUF
+  hf upload my-cool-model . .
+  hf models ls --search "gemma"
+  hf repos ls --format json
+  hf jobs run python:3.12 python -c 'print("Hello!")'
+  hf --help
+[0m

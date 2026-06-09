@@ -1,0 +1,26 @@
+============================================================
+ EdgeLLM-DeployBench llama-bench run
+============================================================
+[info] PROJECT_ROOT     = /home/seeed/workspaces/edge-llm-deploy-bench
+[info] LLAMA_BENCH      = /home/seeed/workspaces/edge-llm-deploy-bench/third_party/llama.cpp/build/bin/llama-bench
+[info] REPEATS          = 3
+[info] PROMPT_TOKENS    = 512
+[info] GEN_TOKENS       = 128
+[info] CTX_SIZE         = 2048
+[info] TIMEOUT_SECONDS  = 900
+
+
+============================================================
+ Case: qwen05b_q4_gpu
+============================================================
+[info] MODEL_PATH   = /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+[info] N_GPU_LAYERS = 99
+[info] CSV_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/benchmark/llama_bench_qwen05b_q4_gpu_ngl99_pp512_tg128_20260605_143753.csv
+[info] ERR_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/logs/llama_bench_qwen05b_q4_gpu_ngl99_pp512_tg128_20260605_143753.err.log
+[info] running...
+[info] exit_code = 1
+[error] benchmark failed: qwen05b_q4_gpu
+---------- stderr tail ----------
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7619 MiB):
+  Device 0: Orin, compute capability 8.7, VMM: yes, VRAM: 7619 MiB
+error: invalid parameter for argument: -c

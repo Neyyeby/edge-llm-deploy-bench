@@ -1,0 +1,15 @@
+============================================================
+ llama-cli single-turn run
+============================================================
+[info] LLAMA_CLI     = /home/seeed/workspaces/edge-llm-deploy-bench/third_party/llama.cpp/build/bin/llama-cli
+[info] MODEL_PATH    = /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+[info] PROMPT_FILE   = /home/seeed/workspaces/edge-llm-deploy-bench/prompts/short_zh.txt
+[info] N_GPU_LAYERS  = 99
+[info] CTX_SIZE      = 512
+[info] N_PREDICT     = 32
+[info] TEMP          = 0
+
+
+============================================================
+ llama-cli single-turn run finished.
+============================================================

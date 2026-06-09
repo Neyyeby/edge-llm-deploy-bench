@@ -1,0 +1,87 @@
+============================================================
+ EdgeLLM-DeployBench llama-bench run
+============================================================
+[info] PROJECT_ROOT     = /home/seeed/workspaces/edge-llm-deploy-bench
+[info] LLAMA_BENCH      = /home/seeed/workspaces/edge-llm-deploy-bench/third_party/llama.cpp/build/bin/llama-bench
+[info] REPEATS          = 1
+[info] PROMPT_TOKENS    = 128
+[info] GEN_TOKENS       = 32
+[info] TIMEOUT_SECONDS  = 600
+
+
+============================================================
+ Case: qwen05b_q4_gpu
+============================================================
+[info] MODEL_PATH    = /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+[info] N_GPU_LAYERS  = 99
+[info] OUT_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/benchmark/llama_bench_qwen05b_q4_gpu_ngl99_pp128_tg32_20260605_144419.txt
+[info] ERR_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/logs/llama_bench_qwen05b_q4_gpu_ngl99_pp128_tg32_20260605_144419.err.log
+[info] running...
+[info] exit_code = 0
+[ok] benchmark finished: qwen05b_q4_gpu
+---------- stdout ----------
+| model                          |       size |     params | backend    | ngl |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --------------: | -------------------: |
+| qwen2 1B Q4_K - Medium         | 462.96 MiB |   630.17 M | CUDA       |  99 |           pp128 |       3196.13 ± 0.00 |
+| qwen2 1B Q4_K - Medium         | 462.96 MiB |   630.17 M | CUDA       |  99 |            tg32 |        109.59 ± 0.00 |
+
+build: a121232 (1)
+
+============================================================
+ Case: qwen05b_q4_cpu
+============================================================
+[info] MODEL_PATH    = /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+[info] N_GPU_LAYERS  = 0
+[info] OUT_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/benchmark/llama_bench_qwen05b_q4_cpu_ngl0_pp128_tg32_20260605_144419.txt
+[info] ERR_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/logs/llama_bench_qwen05b_q4_cpu_ngl0_pp128_tg32_20260605_144419.err.log
+[info] running...
+[info] exit_code = 0
+[ok] benchmark finished: qwen05b_q4_cpu
+---------- stdout ----------
+| model                          |       size |     params | backend    | ngl |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --------------: | -------------------: |
+| qwen2 1B Q4_K - Medium         | 462.96 MiB |   630.17 M | CUDA       |   0 |           pp128 |       1100.64 ± 0.00 |
+| qwen2 1B Q4_K - Medium         | 462.96 MiB |   630.17 M | CUDA       |   0 |            tg32 |         55.34 ± 0.00 |
+
+build: a121232 (1)
+
+============================================================
+ Case: qwen05b_q8_gpu
+============================================================
+[info] MODEL_PATH    = /home/seeed/models/llm/qwen2.5-0.5b-instruct-q8_0.gguf
+[info] N_GPU_LAYERS  = 99
+[info] OUT_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/benchmark/llama_bench_qwen05b_q8_gpu_ngl99_pp128_tg32_20260605_144419.txt
+[info] ERR_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/logs/llama_bench_qwen05b_q8_gpu_ngl99_pp128_tg32_20260605_144419.err.log
+[info] running...
+[info] exit_code = 0
+[ok] benchmark finished: qwen05b_q8_gpu
+---------- stdout ----------
+| model                          |       size |     params | backend    | ngl |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --------------: | -------------------: |
+| qwen2 1B Q8_0                  | 638.74 MiB |   630.17 M | CUDA       |  99 |           pp128 |       3399.63 ± 0.00 |
+| qwen2 1B Q8_0                  | 638.74 MiB |   630.17 M | CUDA       |  99 |            tg32 |        113.49 ± 0.00 |
+
+build: a121232 (1)
+
+============================================================
+ Case: qwen15b_q4_gpu
+============================================================
+[info] MODEL_PATH    = /home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf
+[info] N_GPU_LAYERS  = 99
+[info] OUT_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/benchmark/llama_bench_qwen15b_q4_gpu_ngl99_pp128_tg32_20260605_144419.txt
+[info] ERR_FILE = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/logs/llama_bench_qwen15b_q4_gpu_ngl99_pp128_tg32_20260605_144419.err.log
+[info] running...
+[info] exit_code = 0
+[ok] benchmark finished: qwen15b_q4_gpu
+---------- stdout ----------
+| model                          |       size |     params | backend    | ngl |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --------------: | -------------------: |
+| qwen2 1.5B Q4_K - Medium       |   1.04 GiB |     1.78 B | CUDA       |  99 |           pp128 |        901.32 ± 0.00 |
+| qwen2 1.5B Q4_K - Medium       |   1.04 GiB |     1.78 B | CUDA       |  99 |            tg32 |         40.75 ± 0.00 |
+
+build: a121232 (1)
+
+============================================================
+ All benchmark cases finished.
+ Summary file: /home/seeed/workspaces/edge-llm-deploy-bench/outputs/benchmark/bench_summary_20260605_144419.txt
+============================================================

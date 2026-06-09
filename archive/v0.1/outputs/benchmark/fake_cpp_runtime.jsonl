@@ -1,0 +1,17 @@
+{"event":"summary","model_path":"FAKE_QWEN_MODEL.gguf","prompt_tokens":11,"generated_tokens":16,"prompt_eval_ms":20.066,"ttft_ms":28.130,"total_decode_ms":128.959,"total_ms":149.025,"tpot_ms":8.060,"output_text":"T0 T1 T2 T3 T4 T5 T6 T7 T8 T9 T10 T11 T12 T13 T14 T15 "}
+{"event":"token","index":0,"token_id":1000,"token_text":"T0","timestamp_ms":28.130,"latency_from_prev_ms":8.065}
+{"event":"token","index":1,"token_id":1001,"token_text":"T1","timestamp_ms":36.202,"latency_from_prev_ms":8.072}
+{"event":"token","index":2,"token_id":1002,"token_text":"T2","timestamp_ms":44.266,"latency_from_prev_ms":8.064}
+{"event":"token","index":3,"token_id":1003,"token_text":"T3","timestamp_ms":52.326,"latency_from_prev_ms":8.060}
+{"event":"token","index":4,"token_id":1004,"token_text":"T4","timestamp_ms":60.384,"latency_from_prev_ms":8.058}
+{"event":"token","index":5,"token_id":1005,"token_text":"T5","timestamp_ms":68.443,"latency_from_prev_ms":8.059}
+{"event":"token","index":6,"token_id":1006,"token_text":"T6","timestamp_ms":76.507,"latency_from_prev_ms":8.064}
+{"event":"token","index":7,"token_id":1007,"token_text":"T7","timestamp_ms":84.563,"latency_from_prev_ms":8.056}
+{"event":"token","index":8,"token_id":1008,"token_text":"T8","timestamp_ms":92.617,"latency_from_prev_ms":8.054}
+{"event":"token","index":9,"token_id":1009,"token_text":"T9","timestamp_ms":100.674,"latency_from_prev_ms":8.057}
+{"event":"token","index":10,"token_id":1010,"token_text":"T10","timestamp_ms":108.729,"latency_from_prev_ms":8.054}
+{"event":"token","index":11,"token_id":1011,"token_text":"T11","timestamp_ms":116.787,"latency_from_prev_ms":8.058}
+{"event":"token","index":12,"token_id":1012,"token_text":"T12","timestamp_ms":124.842,"latency_from_prev_ms":8.054}
+{"event":"token","index":13,"token_id":1013,"token_text":"T13","timestamp_ms":132.898,"latency_from_prev_ms":8.056}
+{"event":"token","index":14,"token_id":1014,"token_text":"T14","timestamp_ms":140.959,"latency_from_prev_ms":8.061}
+{"event":"token","index":15,"token_id":1015,"token_text":"T15","timestamp_ms":149.020,"latency_from_prev_ms":8.061}

@@ -1,0 +1,339 @@
+============================================================
+ EdgeLLM-DeployBench Jetson Environment Check
+============================================================
+
+
+==================== Basic System Info ====================
+[cmd] date
+2026年 06月 04日 星期四 20:00:56 CST
+
+[cmd] hostname
+seeed
+
+[cmd] uname -a
+Linux seeed 5.15.148-tegra #1 SMP PREEMPT Tue Jan 7 17:14:38 PST 2025 aarch64 aarch64 aarch64 GNU/Linux
+
+[cmd] uname -m
+aarch64
+
+[cmd] lsb_release -a
+No LSB modules are available.
+Distributor ID:	Ubuntu
+Description:	Ubuntu 22.04.5 LTS
+Release:	22.04
+Codename:	jammy
+
+[cmd] cat /etc/os-release
+PRETTY_NAME="Ubuntu 22.04.5 LTS"
+NAME="Ubuntu"
+VERSION_ID="22.04"
+VERSION="22.04.5 LTS (Jammy Jellyfish)"
+VERSION_CODENAME=jammy
+ID=ubuntu
+ID_LIKE=debian
+HOME_URL="https://www.ubuntu.com/"
+SUPPORT_URL="https://help.ubuntu.com/"
+BUG_REPORT_URL="https://bugs.launchpad.net/ubuntu/"
+PRIVACY_POLICY_URL="https://www.ubuntu.com/legal/terms-and-policies/privacy-policy"
+UBUNTU_CODENAME=jammy
+
+
+==================== Jetson / L4T Info ====================
+[cmd] cat /etc/nv_tegra_release
+# R36 (release), REVISION: 4.3, GCID: 38968081, BOARD: generic, EABI: aarch64, DATE: Wed Jan  8 01:49:37 UTC 2025
+# KERNEL_VARIANT: oot
+TARGET_USERSPACE_LIB_DIR=nvidia
+TARGET_USERSPACE_LIB_DIR_PATH=usr/lib/aarch64-linux-gnu/nvidia
+
+[cmd] dpkg-query --show nvidia-l4t-core
+nvidia-l4t-core	36.4.3-20250107174145
+
+[cmd] dpkg -l | grep -E 'nvidia-l4t|jetpack|cuda|cudnn|tensorrt' | head -80
+ii  cuda-cccl-12-6                                    12.6.37-1                                   arm64        CUDA CCCL
+ii  cuda-command-line-tools-12-6                      12.6.11-1                                   arm64        CUDA command-line tools
+ii  cuda-compiler-12-6                                12.6.11-1                                   arm64        CUDA compiler
+ii  cuda-crt-12-6                                     12.6.68-1                                   arm64        CUDA crt
+ii  cuda-cudart-12-6                                  12.6.68-1                                   arm64        CUDA Runtime native Libraries
+ii  cuda-cudart-dev-12-6                              12.6.68-1                                   arm64        CUDA Runtime native dev links, headers
+ii  cuda-cuobjdump-12-6                               12.6.68-1                                   arm64        CUDA cuobjdump
+ii  cuda-cupti-12-6                                   12.6.68-1                                   arm64        CUDA profiling tools runtime libs.
+ii  cuda-cupti-dev-12-6                               12.6.68-1                                   arm64        CUDA profiling tools interface.
+ii  cuda-cuxxfilt-12-6                                12.6.68-1                                   arm64        CUDA cuxxfilt
+ii  cuda-documentation-12-6                           12.6.68-1                                   arm64        CUDA documentation
+ii  cuda-driver-dev-12-6                              12.6.68-1                                   arm64        CUDA Driver native dev stub library
+ii  cuda-gdb-12-6                                     12.6.68-1                                   arm64        CUDA-GDB
+ii  cuda-keyring                                      1.1-1                                       all          GPG keyring for the CUDA repository
+ii  cuda-libraries-12-6                               12.6.11-1                                   arm64        CUDA Libraries 12.6 meta-package
+ii  cuda-libraries-dev-12-6                           12.6.11-1                                   arm64        CUDA Libraries 12.6 development meta-package
+ii  cuda-nsight-compute-12-6                          12.6.11-1                                   arm64        NVIDIA Nsight Compute
+ii  cuda-nvcc-12-6                                    12.6.68-1                                   arm64        CUDA nvcc
+ii  cuda-nvdisasm-12-6                                12.6.68-1                                   arm64        CUDA disassembler
+ii  cuda-nvml-dev-12-6                                12.6.68-1                                   arm64        NVML native dev links, headers
+ii  cuda-nvprune-12-6                                 12.6.68-1                                   arm64        CUDA nvprune
+ii  cuda-nvrtc-12-6                                   12.6.68-1                                   arm64        NVRTC native runtime libraries
+ii  cuda-nvrtc-dev-12-6                               12.6.68-1                                   arm64        NVRTC native dev links, headers
+ii  cuda-nvtx-12-6                                    12.6.68-1                                   arm64        NVIDIA Tools Extension
+ii  cuda-nvvm-12-6                                    12.6.68-1                                   arm64        CUDA nvvm
+ii  cuda-profiler-api-12-6                            12.6.68-1                                   arm64        CUDA Profiler API
+ii  cuda-runtime-12-6                                 12.6.11-1                                   arm64        CUDA Runtime 12.6 meta-package
+ii  cuda-sanitizer-12-6                               12.6.68-1                                   arm64        CUDA Sanitizer
+ii  cuda-toolkit-12-6                                 12.6.11-1                                   arm64        CUDA Toolkit 12.6 meta-package
+ii  cuda-toolkit-12-6-config-common                   12.6.68-1                                   all          Common config package for CUDA Toolkit 12.6.
+ii  cuda-toolkit-12-config-common                     12.6.68-1                                   all          Common config package for CUDA Toolkit 12.
+ii  cuda-toolkit-config-common                        12.6.68-1                                   all          Common config package for CUDA Toolkit.
+ii  cuda-tools-12-6                                   12.6.11-1                                   arm64        CUDA Tools meta-package
+ii  cuda-visual-tools-12-6                            12.6.11-1                                   arm64        CUDA visual tools
+ii  cudss-cuda-12                                     0.7.1.4-1                                   arm64        NVIDIA cuDSS for CUDA 12
+ii  libcudnn9-cuda-12                                 9.3.0.75-1                                  arm64        cuDNN runtime libraries for CUDA 12.6
+ii  libcudnn9-dev-cuda-12                             9.3.0.75-1                                  arm64        cuDNN development headers and symlinks for CUDA 12.6
+ii  libcudnn9-samples                                 9.3.0.75-1                                  all          cuDNN samples
+ii  libcudss0-cuda-12                                 0.7.1.4-1                                   arm64        Runtime libraries for libcudss for CUDA 12
+ii  libcudss0-dev-cuda-12                             0.7.1.4-1                                   arm64        Development headers and symlinks for libcudss for CUDA 12
+ii  libcudss0-static-cuda-12                          0.7.1.4-1                                   arm64        Static libraries for libcudss for CUDA 12
+ii  libnvinfer-bin                                    10.3.0.30-1+cuda12.5                        arm64        TensorRT binaries
+ii  libnvinfer-dev                                    10.3.0.30-1+cuda12.5                        arm64        TensorRT development libraries
+ii  libnvinfer-dispatch-dev                           10.3.0.30-1+cuda12.5                        arm64        TensorRT development dispatch runtime libraries
+ii  libnvinfer-dispatch10                             10.3.0.30-1+cuda12.5                        arm64        TensorRT dispatch runtime library
+ii  libnvinfer-headers-dev                            10.3.0.30-1+cuda12.5                        arm64        TensorRT development headers
+ii  libnvinfer-headers-plugin-dev                     10.3.0.30-1+cuda12.5                        arm64        TensorRT plugin headers
+ii  libnvinfer-lean-dev                               10.3.0.30-1+cuda12.5                        arm64        TensorRT lean runtime libraries
+ii  libnvinfer-lean10                                 10.3.0.30-1+cuda12.5                        arm64        TensorRT lean runtime library
+ii  libnvinfer-plugin-dev                             10.3.0.30-1+cuda12.5                        arm64        TensorRT plugin libraries
+ii  libnvinfer-plugin10                               10.3.0.30-1+cuda12.5                        arm64        TensorRT plugin libraries
+ii  libnvinfer-samples                                10.3.0.30-1+cuda12.5                        all          TensorRT samples
+ii  libnvinfer-vc-plugin-dev                          10.3.0.30-1+cuda12.5                        arm64        TensorRT vc-plugin library
+ii  libnvinfer-vc-plugin10                            10.3.0.30-1+cuda12.5                        arm64        TensorRT vc-plugin library
+ii  libnvinfer10                                      10.3.0.30-1+cuda12.5                        arm64        TensorRT runtime libraries
+ii  libnvonnxparsers-dev                              10.3.0.30-1+cuda12.5                        arm64        TensorRT ONNX libraries
+ii  libnvonnxparsers10                                10.3.0.30-1+cuda12.5                        arm64        TensorRT ONNX libraries
+ii  nvidia-cuda                                       6.2.1+b38                                   arm64        NVIDIA CUDA Meta Package
+ii  nvidia-cuda-dev                                   6.2.1+b38                                   arm64        NVIDIA CUDA dev Meta Package
+ii  nvidia-cudnn                                      6.2.1+b38                                   arm64        NVIDIA CUDNN Meta Package
+ii  nvidia-cudnn-dev                                  6.2.1+b38                                   arm64        NVIDIA CUDNN dev Meta Package
+ii  nvidia-jetpack                                    6.2.1+b38                                   arm64        NVIDIA Jetpack Meta Package
+ii  nvidia-jetpack-dev                                6.2.1+b38                                   arm64        NVIDIA Jetpack dev Meta Package
+ii  nvidia-jetpack-runtime                            6.2.1+b38                                   arm64        NVIDIA Jetpack runtime Meta Package
+ii  nvidia-l4t-3d-core                                36.4.3-20250107174145                       arm64        NVIDIA GL EGL Package
+ii  nvidia-l4t-apt-source                             36.4.3-20250107174145                       arm64        NVIDIA L4T apt source list debian package
+ii  nvidia-l4t-bootloader                             36.4.3-20250107174145                       arm64        NVIDIA Bootloader Package
+ii  nvidia-l4t-camera                                 36.4.3-20250107174145                       arm64        NVIDIA Camera Package
+ii  nvidia-l4t-configs                                36.4.3-20250107174145                       arm64        NVIDIA configs debian package
+ii  nvidia-l4t-core                                   36.4.3-20250107174145                       arm64        NVIDIA Core Package
+ii  nvidia-l4t-cuda                                   36.4.3-20250107174145                       arm64        NVIDIA CUDA Package
+ii  nvidia-l4t-cuda-utils                             36.4.3-20250107174145                       arm64        NVIDIA CUDA utilities
+ii  nvidia-l4t-cudadebuggingsupport                   12.6-34622040.0                             arm64        NVIDIA CUDA Debugger Support Package
+ii  nvidia-l4t-display-kernel                         5.15.148-tegra-36.4.3-20250107174145        arm64        NVIDIA Display Kernel Modules Package
+ii  nvidia-l4t-dla-compiler                           36.4.3-20250107174145                       arm64        NVIDIA DLA Compiler Package
+ii  nvidia-l4t-firmware                               36.4.3-20250107174145                       arm64        NVIDIA Firmware Package
+ii  nvidia-l4t-gbm                                    36.4.3-20250107174145                       arm64        NVIDIA GBM Package
+ii  nvidia-l4t-graphics-demos                         36.4.3-20250107174145                       arm64        NVIDIA graphics demo applications
+ii  nvidia-l4t-gstreamer                              36.4.7-20250918154033                       arm64        NVIDIA GST Application files
+ii  nvidia-l4t-init                                   36.4.3-20250107174145                       arm64        NVIDIA Init debian package
+
+
+==================== CPU / Memory / Disk ====================
+[cmd] nproc
+6
+
+[cmd] lscpu | head -40
+架构：                              aarch64
+CPU 运行模式：                      32-bit, 64-bit
+字节序：                            Little Endian
+CPU:                                6
+在线 CPU 列表：                     0-5
+厂商 ID：                           ARM
+型号名称：                          Cortex-A78AE
+型号：                              1
+每个核的线程数：                    1
+Core(s) per cluster:                3
+座：                                -
+Cluster(s):                         2
+步进：                              r0p1
+CPU 最大 MHz：                      1728.0000
+CPU 最小 MHz：                      115.2000
+BogoMIPS：                          62.50
+标记：                              fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp uscat ilrcpc flagm paca pacg
+L1d 缓存：                          384 KiB (6 instances)
+L1i 缓存：                          384 KiB (6 instances)
+L2 缓存：                           1.5 MiB (6 instances)
+L3 缓存：                           4 MiB (2 instances)
+NUMA 节点：                         1
+NUMA 节点0 CPU：                    0-5
+Vulnerability Gather data sampling: Not affected
+Vulnerability Itlb multihit:        Not affected
+Vulnerability L1tf:                 Not affected
+Vulnerability Mds:                  Not affected
+Vulnerability Meltdown:             Not affected
+Vulnerability Mmio stale data:      Not affected
+Vulnerability Retbleed:             Not affected
+Vulnerability Spec rstack overflow: Not affected
+Vulnerability Spec store bypass:    Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:           Mitigation; __user pointer sanitization
+Vulnerability Spectre v2:           Mitigation; CSV2, but not BHB
+Vulnerability Srbds:                Not affected
+Vulnerability Tsx async abort:      Not affected
+
+[cmd] free -h
+               total        used        free      shared  buff/cache   available
+内存：      7.4Gi       3.4Gi       803Mi        29Mi       3.2Gi       3.8Gi
+交换：      3.7Gi          0B       3.7Gi
+
+[cmd] df -h /
+文件系统        大小  已用  可用 已用% 挂载点
+/dev/nvme0n1p1  233G  161G   60G   73% /
+
+[cmd] df -h $HOME
+文件系统        大小  已用  可用 已用% 挂载点
+/dev/nvme0n1p1  233G  161G   60G   73% /
+
+
+==================== CUDA / Compiler Toolchain ====================
+[cmd] which nvcc
+/usr/local/cuda-12.6/bin/nvcc
+
+[cmd] nvcc --version
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2024 NVIDIA Corporation
+Built on Wed_Aug_14_10:14:07_PDT_2024
+Cuda compilation tools, release 12.6, V12.6.68
+Build cuda_12.6.r12.6/compiler.34714021_0
+
+[cmd] which gcc
+/usr/bin/gcc
+
+[cmd] gcc --version | head -5
+gcc (Ubuntu 11.4.0-1ubuntu1~22.04.2) 11.4.0
+Copyright (C) 2021 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+
+[cmd] which g++
+/usr/bin/g++
+
+[cmd] g++ --version | head -5
+g++ (Ubuntu 11.4.0-1ubuntu1~22.04.2) 11.4.0
+Copyright (C) 2021 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+
+[cmd] which cmake
+/home/seeed/.local/bin/cmake
+
+[cmd] cmake --version
+cmake version 4.2.1
+
+CMake suite maintained and supported by Kitware (kitware.com/cmake).
+
+[cmd] which make
+/usr/bin/make
+
+[cmd] make --version | head -5
+GNU Make 4.3
+为 aarch64-unknown-linux-gnu 编译
+Copyright (C) 1988-2020 Free Software Foundation, Inc.
+许可证：GPLv3+：GNU 通用公共许可证第 3 版或更新版本<http://gnu.org/licenses/gpl.html>。
+本软件是自由软件：您可以自由修改和重新发布它。
+
+[cmd] which ninja
+/home/seeed/.local/bin/ninja
+
+[cmd] ninja --version
+1.13.0.git.kitware.jobserver-pipe-1
+
+[cmd] which git
+/usr/bin/git
+
+[cmd] git --version
+git version 2.34.1
+
+[cmd] which python3
+/usr/bin/python3
+
+[cmd] python3 --version
+Python 3.10.12
+
+[cmd] which pip3
+/home/seeed/.local/bin/pip3
+
+[cmd] pip3 --version
+pip 25.3 from /home/seeed/.local/lib/python3.10/site-packages/pip (python 3.10)
+
+
+==================== CUDA Runtime Paths ====================
+[cmd] ls -l /usr/local | grep cuda
+lrwxrwxrwx  1 root root   22  1月 13 16:49 cuda -> /etc/alternatives/cuda
+lrwxrwxrwx  1 root root   25 11月 19  2025 cuda-12 -> /etc/alternatives/cuda-12
+drwxr-xr-x 12 root root 4096 11月 19  2025 cuda-12.6
+
+[cmd] ls -l /usr/local/cuda || true
+lrwxrwxrwx 1 root root 22  1月 13 16:49 /usr/local/cuda -> /etc/alternatives/cuda
+
+[cmd] echo CUDA_HOME=${CUDA_HOME:-not_set}
+CUDA_HOME=not_set
+
+[cmd] echo PATH=$PATH
+PATH=/home/seeed/.local/bin:/home/seeed/.local/bin:/usr/local/cuda-12.6/bin:/home/seeed/.vscode-server/data/User/globalStorage/github.copilot-chat/debugCommand:/home/seeed/.vscode-server/data/User/globalStorage/github.copilot-chat/copilotCli:/home/seeed/.vscode-server/cli/servers/Stable-8761a5560cfd65fdd19ce7e2bd18dab5c0a4d84e/server/bin/remote-cli:/home/seeed/.local/bin:/opt/ros/humble/bin:/home/seeed/.local/bin:/usr/local/cuda-12.6/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin:/home/seeed/.fishros/bin/:/home/seeed/.fishros/bin/
+
+[cmd] echo LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-not_set}
+LD_LIBRARY_PATH=/usr/local/cuda-12.6/lib64:/opt/ros/humble/opt/rviz_ogre_vendor/lib:/opt/ros/humble/lib/aarch64-linux-gnu:/opt/ros/humble/lib:/usr/local/cuda-12.6/lib64:
+
+
+==================== Jetson Power / Monitoring Tools ====================
+[cmd] which tegrastats
+/usr/bin/tegrastats
+
+[cmd] tegrastats --help | head -20
+Usage: tegrastats [-option]
+Options:
+    --help                    : print this help screen
+    --interval <millisec>     : sample the information in <milliseconds>
+    --cpu_per_socket <numcpu> : display only the top <numcpu> by utilization per socket (default=6)
+				applicable only for socket-based systems
+    --logfile  <filename>     : dump the output of tegrastats to <filename>
+    --load_cfg <filename>     : load the information from <filename>
+    --readall                 : collect all stats including performance intensive stats
+    --save_cfg <filename>     : save the information to <filename>
+    --start                 : run tegrastats as a daemon process in the background
+    --stop                    : stop any running instances of tegrastats
+    --verbose                 : print verbose message
+
+[cmd] which jtop
+/usr/local/bin/jtop
+
+[cmd] which nvpmodel
+/usr/sbin/nvpmodel
+
+[cmd] sudo nvpmodel -q
+NV Power Mode: MAXN_SUPER
+2
+
+[cmd] which jetson_clocks
+/usr/bin/jetson_clocks
+
+[cmd] sudo jetson_clocks --show
+SOC family:tegra234  Machine:NVIDIA Jetson Orin Nano Engineering Reference Developer Kit Super
+Online CPUs: 0-5
+cpu0:  Online=1 Governor=schedutil MinFreq=1728000 MaxFreq=1728000 CurrentFreq=1728000 IdleStates: WFI=0 c7=0 
+cpu1:  Online=1 Governor=schedutil MinFreq=1728000 MaxFreq=1728000 CurrentFreq=1728000 IdleStates: WFI=0 c7=0 
+cpu2:  Online=1 Governor=schedutil MinFreq=1728000 MaxFreq=1728000 CurrentFreq=1728000 IdleStates: WFI=0 c7=0 
+cpu3:  Online=1 Governor=schedutil MinFreq=1728000 MaxFreq=1728000 CurrentFreq=1728000 IdleStates: WFI=0 c7=0 
+cpu4:  Online=1 Governor=schedutil MinFreq=1728000 MaxFreq=1728000 CurrentFreq=1728000 IdleStates: WFI=0 c7=0 
+cpu5:  Online=1 Governor=schedutil MinFreq=1728000 MaxFreq=1728000 CurrentFreq=1728000 IdleStates: WFI=0 c7=0 
+GPU MinFreq=1020000000 MaxFreq=1020000000 CurrentFreq=1020000000
+Active GPU TPCs: 4
+EMC MinFreq=204000000 MaxFreq=3199000000 CurrentFreq=3199000000 FreqOverride=1
+FAN Dynamic Speed Control=nvfancontrol hwmon0_pwm1=133
+NV Power Mode: MAXN_SUPER
+
+
+==================== Short tegrastats Sample ====================
+06-04-2026 20:01:30 RAM 3906/7620MB (lfb 1x4MB) SWAP 0/3810MB (cached 0MB) CPU [2%@1728,0%@1728,0%@1728,1%@1728,0%@1728,0%@1728] GR3D_FREQ 0% cpu@51.906C soc2@51.093C soc0@51.906C gpu@52.156C tj@53C soc1@53C VDD_IN 6557mW/6557mW VDD_CPU_GPU_CV 1547mW/1547mW VDD_SOC 2341mW/2341mW
+06-04-2026 20:01:31 RAM 3905/7620MB (lfb 1x4MB) SWAP 0/3810MB (cached 0MB) CPU [0%@1728,1%@1728,0%@1728,0%@1728,0%@1728,0%@1728] GR3D_FREQ 0% cpu@51.687C soc2@51.031C soc0@51.812C gpu@52.187C tj@52.937C soc1@52.937C VDD_IN 6478mW/6518mW VDD_CPU_GPU_CV 1468mW/1508mW VDD_SOC 2341mW/2341mW
+06-04-2026 20:01:32 RAM 3903/7620MB (lfb 1x4MB) SWAP 0/3810MB (cached 0MB) CPU [1%@1728,1%@1728,1%@1728,2%@1728,2%@1728,3%@1728] GR3D_FREQ 0% cpu@51.781C soc2@51.218C soc0@51.75C gpu@52.187C tj@52.906C soc1@52.906C VDD_IN 6478mW/6504mW VDD_CPU_GPU_CV 1468mW/1494mW VDD_SOC 2341mW/2341mW
+06-04-2026 20:01:33 RAM 3903/7620MB (lfb 1x4MB) SWAP 0/3810MB (cached 0MB) CPU [0%@1728,0%@1728,0%@1728,0%@1728,0%@1728,0%@1728] GR3D_FREQ 0% cpu@51.968C soc2@51.187C soc0@51.812C gpu@52.125C tj@53.031C soc1@53.031C VDD_IN 6438mW/6488mW VDD_CPU_GPU_CV 1468mW/1488mW VDD_SOC 2341mW/2341mW
+
+============================================================
+ Environment check finished.
+============================================================

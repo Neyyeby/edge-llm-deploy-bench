@@ -1,0 +1,68 @@
+============================================================
+ EdgeLLM-DeployBench Profiled Benchmark
+============================================================
+[info] PROJECT_ROOT       = /home/seeed/workspaces/edge-llm-deploy-bench
+[info] LLAMA_BENCH        = /home/seeed/workspaces/edge-llm-deploy-bench/third_party/llama.cpp/build/bin/llama-bench
+[info] CASE_NAME          = qwen15b_q4_gpu
+[info] MODEL_PATH         = /home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf
+[info] N_GPU_LAYERS       = 99
+[info] PROMPT_TOKENS      = 512
+[info] GEN_TOKENS         = 128
+[info] REPEATS            = 3
+[info] TIMEOUT_SECONDS    = 900
+[info] TEGRA_INTERVAL_MS  = 1000
+[info] BENCH_OUT          = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/benchmark/profiled_qwen15b_q4_gpu_ngl99_pp512_tg128_20260605_161237.txt
+[info] BENCH_ERR          = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/logs/profiled_qwen15b_q4_gpu_ngl99_pp512_tg128_20260605_161237.err.log
+[info] TEGRA_LOG          = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/profiling/tegrastats_qwen15b_q4_gpu_ngl99_pp512_tg128_20260605_161237.log
+
+==================== system snapshot ====================
+2026年 06月 05日 星期五 16:12:37 CST
+Linux seeed 5.15.148-tegra #1 SMP PREEMPT Tue Jan 7 17:14:38 PST 2025 aarch64 aarch64 aarch64 GNU/Linux
+               total        used        free      shared  buff/cache   available
+内存：      7.4Gi       4.0Gi       557Mi        24Mi       2.9Gi       3.2Gi
+交换：      3.7Gi       1.0Gi       2.7Gi
+文件系统        大小  已用  可用 已用% 挂载点
+/dev/nvme0n1p1  233G  166G   56G   75% /
+NV Power Mode: MAXN_SUPER
+2
+
+==================== start tegrastats ====================
+==================== run llama-bench ====================
+[cmd] timeout 900s /home/seeed/workspaces/edge-llm-deploy-bench/third_party/llama.cpp/build/bin/llama-bench -m /home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf -p 512 -n 128 -ngl 99 -r 3
+
+==================== benchmark exit ====================
+[info] exit_code = 0
+
+==================== benchmark output ====================
+| model                          |       size |     params | backend    | ngl |            test |                  t/s |
+| ------------------------------ | ---------: | ---------: | ---------- | --: | --------------: | -------------------: |
+| qwen2 1.5B Q4_K - Medium       |   1.04 GiB |     1.78 B | CUDA       |  99 |           pp512 |      1749.26 ± 28.14 |
+| qwen2 1.5B Q4_K - Medium       |   1.04 GiB |     1.78 B | CUDA       |  99 |           tg128 |         41.89 ± 0.07 |
+
+build: a121232 (1)
+
+==================== benchmark stderr tail ====================
+ggml_cuda_init: found 1 CUDA devices (Total VRAM: 7619 MiB):
+  Device 0: Orin, compute capability 8.7, VMM: yes, VRAM: 7619 MiB
+
+==================== tegrastats tail ====================
+06-05-2026 16:12:39 RAM 4366/7620MB (lfb 3x4MB) SWAP 1052/3810MB (cached 0MB) CPU [3%@1728,0%@1728,3%@1728,1%@1728,1%@1728,0%@1728] GR3D_FREQ 0% cpu@51.187C soc2@50.093C soc0@50.656C gpu@51.187C tj@52C soc1@52C VDD_IN 6637mW/6637mW VDD_CPU_GPU_CV 1587mW/1587mW VDD_SOC 2341mW/2341mW
+06-05-2026 16:12:40 RAM 4378/7620MB (lfb 3x4MB) SWAP 1052/3810MB (cached 0MB) CPU [4%@1728,8%@1728,1%@1728,1%@1728,0%@1728,0%@1728] GR3D_FREQ 0% cpu@51.031C soc2@50.062C soc0@50.718C gpu@51.093C tj@52.031C soc1@52.031C VDD_IN 6557mW/6597mW VDD_CPU_GPU_CV 1507mW/1547mW VDD_SOC 2341mW/2341mW
+06-05-2026 16:12:41 RAM 4696/7620MB (lfb 1x4MB) SWAP 1052/3810MB (cached 0MB) CPU [20%@1728,2%@1728,82%@1728,3%@1728,0%@1728,4%@1728] GR3D_FREQ 4% cpu@51.437C soc2@50.312C soc0@50.812C gpu@51.375C tj@52C soc1@52C VDD_IN 8253mW/7149mW VDD_CPU_GPU_CV 2258mW/1784mW VDD_SOC 2777mW/2486mW
+06-05-2026 16:12:42 RAM 4846/7620MB (lfb 5x2MB) SWAP 1247/3810MB (cached 0MB) CPU [3%@1728,6%@1728,40%@1728,4%@1728,2%@1728,62%@1728] GR3D_FREQ 83% cpu@51.468C soc2@51.906C soc0@52.093C gpu@52.875C tj@52.875C soc1@52.218C VDD_IN 15050mW/9124mW VDD_CPU_GPU_CV 7664mW/3254mW VDD_SOC 3413mW/2718mW
+06-05-2026 16:12:43 RAM 4904/7620MB (lfb 4x4MB) SWAP 1247/3810MB (cached 0MB) CPU [4%@1728,0%@1728,0%@1728,0%@1728,14%@1728,4%@1728] GR3D_FREQ 98% cpu@51.937C soc2@52.218C soc0@52.406C gpu@53.312C tj@53.312C soc1@52.625C VDD_IN 17312mW/10762mW VDD_CPU_GPU_CV 8210mW/4245mW VDD_SOC 4223mW/3019mW
+06-05-2026 16:12:44 RAM 4904/7620MB (lfb 4x4MB) SWAP 1247/3810MB (cached 0MB) CPU [2%@1728,0%@1728,0%@1728,0%@1728,0%@1728,0%@1728] GR3D_FREQ 98% cpu@52.281C soc2@52.531C soc0@52.718C gpu@53.75C tj@53.75C soc1@52.968C VDD_IN 18066mW/11979mW VDD_CPU_GPU_CV 8196mW/4904mW VDD_SOC 4606mW/3284mW
+06-05-2026 16:12:45 RAM 4908/7620MB (lfb 3x4MB) SWAP 1247/3810MB (cached 0MB) CPU [2%@1728,1%@1728,2%@1728,4%@1728,0%@1728,0%@1728] GR3D_FREQ 99% cpu@52.843C soc2@52.75C soc0@53.093C gpu@54.031C tj@54.031C soc1@52.968C VDD_IN 18183mW/12865mW VDD_CPU_GPU_CV 8235mW/5380mW VDD_SOC 4645mW/3478mW
+06-05-2026 16:12:46 RAM 4910/7620MB (lfb 3x4MB) SWAP 1247/3810MB (cached 0MB) CPU [2%@1728,3%@1728,0%@1728,2%@1728,0%@1728,0%@1728] GR3D_FREQ 98% cpu@52.843C soc2@53.031C soc0@53.281C gpu@54.187C tj@54.187C soc1@53.125C VDD_IN 18105mW/13520mW VDD_CPU_GPU_CV 8235mW/5737mW VDD_SOC 4567mW/3614mW
+06-05-2026 16:12:47 RAM 4910/7620MB (lfb 3x4MB) SWAP 1247/3810MB (cached 0MB) CPU [1%@1728,0%@1728,0%@1728,0%@1728,0%@1728,0%@1728] GR3D_FREQ 98% cpu@52.937C soc2@53.312C soc0@53.656C gpu@54.437C tj@54.437C soc1@53.375C VDD_IN 18105mW/14030mW VDD_CPU_GPU_CV 8235mW/6014mW VDD_SOC 4528mW/3716mW
+06-05-2026 16:12:48 RAM 4910/7620MB (lfb 3x4MB) SWAP 1247/3810MB (cached 0MB) CPU [0%@1728,0%@1728,0%@1728,0%@1728,0%@1728,1%@1728] GR3D_FREQ 98% cpu@53.218C soc2@53.562C soc0@53.937C gpu@54.531C tj@54.531C soc1@53.531C VDD_IN 18105mW/14437mW VDD_CPU_GPU_CV 8235mW/6236mW VDD_SOC 4528mW/3797mW
+06-05-2026 16:12:49 RAM 4910/7620MB (lfb 3x4MB) SWAP 1247/3810MB (cached 0MB) CPU [0%@1728,0%@1728,0%@1728,0%@1728,0%@1728,1%@1728] GR3D_FREQ 98% cpu@53.5C soc2@53.656C soc0@53.875C gpu@54.781C tj@54.781C soc1@53.843C VDD_IN 18105mW/14771mW VDD_CPU_GPU_CV 8235mW/6418mW VDD_SOC 4528mW/3863mW
+06-05-2026 16:12:50 RAM 4911/7620MB (lfb 3x4MB) SWAP 1247/3810MB (cached 0MB) CPU [2%@1728,5%@1728,0%@1728,2%@1728,0%@1728,1%@1728] GR3D_FREQ 99% cpu@53.875C soc2@53.812C soc0@54.125C gpu@55C tj@55C soc1@54C VDD_IN 18105mW/15049mW VDD_CPU_GPU_CV 8235mW/6569mW VDD_SOC 4567mW/3922mW
+06-05-2026 16:12:51 RAM 4911/7620MB (lfb 3x4MB) SWAP 1247/3810MB (cached 0MB) CPU [0%@1728,0%@1728,0%@1728,0%@1728,0%@1728,1%@1728] GR3D_FREQ 99% cpu@53.906C soc2@53.968C soc0@54.406C gpu@54.937C tj@54.937C soc1@54.031C VDD_IN 18105mW/15284mW VDD_CPU_GPU_CV 8235mW/6697mW VDD_SOC 4528mW/3969mW
+
+==================== output files ====================
+[info] BENCH_OUT = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/benchmark/profiled_qwen15b_q4_gpu_ngl99_pp512_tg128_20260605_161237.txt
+[info] BENCH_ERR = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/logs/profiled_qwen15b_q4_gpu_ngl99_pp512_tg128_20260605_161237.err.log
+[info] TEGRA_LOG = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/profiling/tegrastats_qwen15b_q4_gpu_ngl99_pp512_tg128_20260605_161237.log
+[info] SUMMARY   = /home/seeed/workspaces/edge-llm-deploy-bench/outputs/profiling/profiled_summary_qwen15b_q4_gpu_20260605_161237.txt
+============================================================
