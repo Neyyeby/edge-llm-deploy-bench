@@ -177,4 +177,12 @@ CMakeFiles/edge_llm_runtime.dir/benchmark/main.cpp.o: \
  /usr/include/c++/11/bits/quoted_string.h /usr/include/c++/11/sstream \
  /usr/include/c++/11/bits/sstream.tcc \
  /home/seeed/workspaces/edge-llm-deploy-bench/cpp/llama_runtime/LlamaRuntime.h \
+ /home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/include/llama.h \
+ /home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/ggml/include/ggml.h \
+ /usr/lib/gcc/aarch64-linux-gnu/11/include/stdbool.h \
+ /home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/ggml/include/ggml-cpu.h \
+ /home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/ggml/include/ggml-backend.h \
+ /home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/ggml/include/ggml-alloc.h \
+ /home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/ggml/include/ggml-opt.h \
+ /home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/ggml/include/gguf.h \
  /usr/include/c++/11/iostream

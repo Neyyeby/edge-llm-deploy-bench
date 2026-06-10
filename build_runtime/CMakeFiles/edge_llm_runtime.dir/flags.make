@@ -4,7 +4,7 @@
 # compile CXX with /usr/bin/c++
 CXX_DEFINES = 
 
-CXX_INCLUDES = -I/home/seeed/workspaces/edge-llm-deploy-bench/cpp/common -I/home/seeed/workspaces/edge-llm-deploy-bench/cpp/llama_runtime
+CXX_INCLUDES = -I/home/seeed/workspaces/edge-llm-deploy-bench/cpp/common -I/home/seeed/workspaces/edge-llm-deploy-bench/cpp/llama_runtime -I/home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/include -I/home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/ggml/include
 
 CXX_FLAGS = -O3 -DNDEBUG -std=gnu++17
 

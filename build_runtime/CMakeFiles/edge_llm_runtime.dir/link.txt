@@ -1,1 +1,1 @@
-/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/edge_llm_runtime.dir/benchmark/main.cpp.o CMakeFiles/edge_llm_runtime.dir/llama_runtime/LlamaRuntime.cpp.o -o edge_llm_runtime
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/edge_llm_runtime.dir/benchmark/main.cpp.o CMakeFiles/edge_llm_runtime.dir/llama_runtime/LlamaRuntime.cpp.o -o edge_llm_runtime   -L/home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/build/bin  -Wl,-rpath,/home/seeed/workspaces/edge-llm-deploy-bench/cpp/../third_party/llama.cpp/build/bin -lllama -lggml -lggml-base -lggml-cpu -lggml-cuda -lpthread -ldl -lm
