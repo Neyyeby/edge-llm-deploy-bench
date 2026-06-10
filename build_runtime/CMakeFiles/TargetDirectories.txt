@@ -1,3 +1,0 @@
-/home/seeed/workspaces/edge-llm-deploy-bench/build_runtime/CMakeFiles/edge_llm_runtime.dir
-/home/seeed/workspaces/edge-llm-deploy-bench/build_runtime/CMakeFiles/edit_cache.dir
-/home/seeed/workspaces/edge-llm-deploy-bench/build_runtime/CMakeFiles/rebuild_cache.dir

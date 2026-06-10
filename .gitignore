@@ -43,3 +43,32 @@ outputs/reports/*
 # Third-party source code
 third_party/llama.cpp/
 third_party/*/build/
+
+# Local build artifacts
+build/
+build_runtime/
+cpp/build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+compile_commands.json
+
+# Object / binary artifacts
+*.o
+*.obj
+*.a
+*.so
+*.so.*
+*.dll
+*.dylib
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Runtime temporary files
+*.tmp
+*.bak
+*~
