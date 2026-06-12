@@ -72,3 +72,8 @@ __pycache__/
 *.tmp
 *.bak
 *~
+
+# Benchmark generated outputs
+outputs/benchmark/runs/
+outputs/benchmark/logs/
+outputs/benchmark/summary/*.csv
