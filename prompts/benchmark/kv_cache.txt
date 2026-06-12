@@ -1,0 +1,1 @@
+In LLM autoregressive inference, explain what the KV cache stores and why it improves decoding speed in one concise paragraph.
