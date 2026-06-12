@@ -73,26 +73,6 @@ bool LlamaRuntime::load(const RuntimeConfig& config) {
     return true;
 }
 
-
-int LlamaRuntime::estimate_prompt_tokens(const std::string& prompt) {
-    if (prompt.empty()) {
-        return 0;
-    }
-
-    std::istringstream iss(prompt);
-    int count = 0;
-    std::string word;
-    while (iss >> word) {
-        ++count;
-    }
-
-    // Very rough approximation:
-    // English/Chinese mixed prompts are not accurately counted by whitespace.
-    // This is only for fake backend smoke testing.
-    return std::max(1, count);
-}
-
-
 std::vector<llama_token> LlamaRuntime::tokenize_prompt(const std::string& prompt) const{
     if (model_ == nullptr){
         throw std::runtime_error("tokenize_prompt called before model is loaded.");
@@ -204,6 +184,30 @@ bool LlamaRuntime::is_eog_token(llama_token token) const {
 }
 
 
+llama_sampler* LlamaRuntime::create_sampler() const {
+    auto sparams = llama_sampler_chain_default_params();
+    sparams.no_perf = false;
+
+    llama_sampler* sampler = llama_sampler_chain_init(sparams);
+    if (sampler == nullptr) {
+        throw std::runtime_error("failed to create llama sampler chain.");
+    }
+
+    if (config_.greedy) {
+        llama_sampler_chain_add(sampler,llama_sampler_init_greedy());
+        return sampler;
+    }
+
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_k(config_.top_k));
+    llama_sampler_chain_add(sampler, llama_sampler_init_top_p(config_.top_p, 1));
+    llama_sampler_chain_add(sampler, llama_sampler_init_temp(config_.temperature));
+    llama_sampler_chain_add(sampler, llama_sampler_init_dist(config_.seed));
+
+    return sampler;
+
+}
+
+
 GenerationResult LlamaRuntime::generate(const std::string& prompt) {
     if (!loaded_) {
         throw std::runtime_error("LlamaRuntime::generate called before load().");
@@ -229,16 +233,8 @@ GenerationResult LlamaRuntime::generate(const std::string& prompt) {
     result.prompt_eval_ms = prompt_eval_ms;
 
     //Step3 : greedy sampler + docode loop
-    auto sparams = llama_sampler_chain_default_params();
-    sparams.no_perf = false;
-
-    llama_sampler* sampler = llama_sampler_chain_init(sparams);
-    if (sampler ==nullptr) {
-        throw std::runtime_error("failed to create llama sampler.");
-    }
-
-    llama_sampler_chain_add(sampler,llama_sampler_init_greedy());
-
+    llama_sampler* sampler = create_sampler();
+    
     Timer decode_timer;
     double prev_timestamp_ms = result.tokenize_ms + result.prompt_eval_ms;
 

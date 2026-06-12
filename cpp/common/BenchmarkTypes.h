@@ -4,6 +4,7 @@
 
 #include <string>
 #include <vector>
+#include <cstdint>
 
 struct RuntimeConfig {
     std::string model_path;
@@ -14,6 +15,8 @@ struct RuntimeConfig {
     float temperature = 0.8f;
     int top_k = 40;
     float top_p = 0.95f;
+    uint32_t seed = 42;
+    bool greedy = true;
 };
 
 struct TokenRecord {

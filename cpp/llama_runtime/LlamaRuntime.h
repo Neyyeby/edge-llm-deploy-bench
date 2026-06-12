@@ -33,5 +33,6 @@ private:
     std::string token_to_piece(llama_token token) const;
     bool is_eog_token(llama_token token) const;
 
-    static int estimate_prompt_tokens(const std::string& prompt);
+    llama_sampler* create_sampler() const;
+
 };
