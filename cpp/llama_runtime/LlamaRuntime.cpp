@@ -169,6 +169,41 @@ bool LlamaRuntime::eval_prompt(const std::vector<llama_token>& tokens, double& p
 }
 
 
+
+std::string LlamaRuntime::token_to_piece(llama_token token) const {
+    const llama_vocab* vocab = llama_model_get_vocab(model_);
+    if (vocab == nullptr) {
+        throw std::runtime_error("failed to get vocab.");
+    }
+
+    char buf[256];
+
+    const int n = llama_token_to_piece(
+        vocab,
+        token,
+        buf,
+        sizeof(buf),
+        0,
+        true
+    );
+    
+    if (n < 0) {
+        throw std::runtime_error("failed to convert token to piece.");
+    }
+
+    return std::string(buf,n);
+}
+
+bool LlamaRuntime::is_eog_token(llama_token token) const {
+    const llama_vocab* vocab = llama_model_get_vocab(model_);
+    if (vocab == nullptr) {
+        throw std::runtime_error("failed to get vocab.");
+    }
+
+    return llama_vocab_is_eog(vocab,token);
+}
+
+
 GenerationResult LlamaRuntime::generate(const std::string& prompt) {
     if (!loaded_) {
         throw std::runtime_error("LlamaRuntime::generate called before load().");
@@ -191,33 +226,63 @@ GenerationResult LlamaRuntime::generate(const std::string& prompt) {
     }
     result.prompt_eval_ms = prompt_eval_ms;
 
-    //Step3 : fake 
+    //Step3 : greedy sampler + docode loop
+    auto sparams = llama_sampler_chain_default_params();
+    sparams.no_perf = false;
+
+    llama_sampler* sampler = llama_sampler_chain_init(sparams);
+    if (sampler ==nullptr) {
+        throw std::runtime_error("failed to create llama sampler.");
+    }
+
+    llama_sampler_chain_add(sampler,llama_sampler_init_greedy());
+
     Timer decode_timer;
     double prev_timestamp_ms = result.prompt_eval_ms;
 
     std::ostringstream output;
-    const int n_predict = std::max(1, config_.n_predict);
+    const int n_predict = std::max(1,config_.n_predict);
 
     for (int i = 0; i < n_predict; ++i) {
-        Timer token_timer;
+        //1.sample from current logits
+        llama_token new_token_id = llama_sampler_sample(sampler,context_,-1);
 
-        std::this_thread::sleep_for(std::chrono::milliseconds(8));
+        //2.stop if EOG
+        if (is_eog_token(new_token_id)) {
+            std::cerr << "[runtime] EOG token reached at index : " << i << "\n";
+            break;
+        }
 
-        const double token_latency_ms = token_timer.elapsed_ms();
+        //3.token_id -> text
+        std::string piece = token_to_piece(new_token_id);
+
+        //4.record token-level timing
         const double current_timestamp_ms = result.prompt_eval_ms + decode_timer.elapsed_ms();
 
         TokenRecord record;
         record.index = i;
-        record.token_id = 1000 + i;
-        record.token_text = "T" + std::to_string(i);
+        record.token_id = new_token_id;
+        record.token_text = piece;
         record.timestamp_ms = current_timestamp_ms;
         record.latency_from_prev_ms = current_timestamp_ms - prev_timestamp_ms;
 
         prev_timestamp_ms = current_timestamp_ms;
 
         result.token_records.push_back(record);
-        output << record.token_text << " ";
+        output << piece;
+
+        //5.decode this token to prepare logits for next token
+        if (i+1 < n_predict) {
+            llama_batch batch = llama_batch_get_one(&new_token_id,1);
+            const int ret = llama_decode(context_,batch);
+            
+            if (ret != 0) {
+                llama_sampler_free(sampler);
+                throw std::runtime_error("llama_decode failed during token decode.");
+            } 
+        }
     }
+    llama_sampler_free(sampler);
 
     result.generated_tokens = static_cast<int>(result.token_records.size());
     result.output_text = output.str();
@@ -226,10 +291,20 @@ GenerationResult LlamaRuntime::generate(const std::string& prompt) {
 
     if (!result.token_records.empty()) {
         result.ttft_ms = result.token_records.front().timestamp_ms;
+    } else {
+        result.ttft_ms = 0.0;
     }
 
-    if (result.generated_tokens > 0) {
-        result.tpot_ms = result.total_decode_ms / static_cast<double>(result.generated_tokens);
+    if (result.generated_tokens > 1) {
+        double sum_inter_token_ms = 0.0;
+
+        for (int i = 0; i < result.generated_tokens; ++i) {
+            sum_inter_token_ms += result.token_records[i].latency_from_prev_ms;
+        }
+
+        result.tpot_ms = sum_inter_token_ms / static_cast<double>(result.generated_tokens-1);
+    } else {
+        result.tpot_ms = 0.0;
     }
 
     return result;

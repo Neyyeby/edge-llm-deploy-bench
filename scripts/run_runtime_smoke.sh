@@ -3,7 +3,7 @@ set -e
 
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${PROJECT_ROOT}/build_runtime/edge_llm_runtime"
-OUT="${PROJECT_ROOT}/outputs/benchmark/real_load_smoke.jsonl"
+OUT="${PROJECT_ROOT}/outputs/benchmark/runtime_smoke_qwen05b_q4.jsonl"
 
 LLAMA_LIB_DIR="${PROJECT_ROOT}/third_party/llama.cpp/build/bin"
 export LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${LD_LIBRARY_PATH:-}"

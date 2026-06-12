@@ -1,5 +1,7 @@
 #pragma once
 
+#include "llama.h"
+
 #include <string>
 #include <vector>
 
@@ -16,7 +18,7 @@ struct RuntimeConfig {
 
 struct TokenRecord {
     int index = 0;
-    int token_id = 0;
+    llama_token token_id = 0;
     std::string token_text;
     double timestamp_ms = 0.0;
     double latency_from_prev_ms = 0.0;
