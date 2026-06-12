@@ -29,7 +29,9 @@ struct GenerationResult {
     std::string prompt;
     std::string output_text;
 
+    double tokenize_ms = 0.0;
     double prompt_eval_ms = 0.0;
+    double first_token_sample_ms = 0.0;
     double ttft_ms = 0.0;
     double total_decode_ms = 0.0;
     double total_ms = 0.0;

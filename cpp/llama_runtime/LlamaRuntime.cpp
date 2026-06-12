@@ -216,7 +216,9 @@ GenerationResult LlamaRuntime::generate(const std::string& prompt) {
     Timer total_timer;
 
     //Step1 : tokenize
+    Timer tokenize_timer;
     const auto prompt_tokens = tokenize_prompt(prompt);
+    result.tokenize_ms = tokenize_timer.elapsed_ms();
     result.prompt_tokens=static_cast<int>(prompt_tokens.size());
 
     //Step2 : prompt prefill
@@ -238,7 +240,7 @@ GenerationResult LlamaRuntime::generate(const std::string& prompt) {
     llama_sampler_chain_add(sampler,llama_sampler_init_greedy());
 
     Timer decode_timer;
-    double prev_timestamp_ms = result.prompt_eval_ms;
+    double prev_timestamp_ms = result.tokenize_ms + result.prompt_eval_ms;
 
     std::ostringstream output;
     const int n_predict = std::max(1,config_.n_predict);
@@ -257,7 +259,7 @@ GenerationResult LlamaRuntime::generate(const std::string& prompt) {
         std::string piece = token_to_piece(new_token_id);
 
         //4.record token-level timing
-        const double current_timestamp_ms = result.prompt_eval_ms + decode_timer.elapsed_ms();
+        const double current_timestamp_ms = total_timer.elapsed_ms();
 
         TokenRecord record;
         record.index = i;
@@ -291,14 +293,16 @@ GenerationResult LlamaRuntime::generate(const std::string& prompt) {
 
     if (!result.token_records.empty()) {
         result.ttft_ms = result.token_records.front().timestamp_ms;
+        result.first_token_sample_ms = result.token_records.front().latency_from_prev_ms;
     } else {
         result.ttft_ms = 0.0;
+        result.first_token_sample_ms = 0.0;
     }
 
     if (result.generated_tokens > 1) {
         double sum_inter_token_ms = 0.0;
 
-        for (int i = 0; i < result.generated_tokens; ++i) {
+        for (int i = 1; i < result.generated_tokens; ++i) {
             sum_inter_token_ms += result.token_records[i].latency_from_prev_ms;
         }
 

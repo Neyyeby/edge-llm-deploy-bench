@@ -37,11 +37,13 @@ public:
             << "\"model_path\":\"" << escape(result.model_path) << "\","
             << "\"prompt_tokens\":" << result.prompt_tokens << ","
             << "\"generated_tokens\":" << result.generated_tokens << ","
+            << "\"tokenize_ms\":" << fixed3(result.tokenize_ms) << ","
             << "\"prompt_eval_ms\":" << fixed3(result.prompt_eval_ms) << ","
+            << "\"first_token_sample_ms\":" << fixed3(result.first_token_sample_ms) << ","
             << "\"ttft_ms\":" << fixed3(result.ttft_ms) << ","
+            << "\"tpot_ms\":" << fixed3(result.tpot_ms) << ","
             << "\"total_decode_ms\":" << fixed3(result.total_decode_ms) << ","
             << "\"total_ms\":" << fixed3(result.total_ms) << ","
-            << "\"tpot_ms\":" << fixed3(result.tpot_ms) << ","
             << "\"output_text\":\"" << escape(result.output_text) << "\""
             << "}\n";
     }
