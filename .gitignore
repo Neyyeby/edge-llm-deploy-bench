@@ -77,3 +77,6 @@ __pycache__/
 outputs/benchmark/runs/
 outputs/benchmark/logs/
 outputs/benchmark/summary/*.csv
+
+# Profiling generated outputs
+outputs/profiling/
