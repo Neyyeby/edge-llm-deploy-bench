@@ -114,7 +114,9 @@ cleanup() {
 trap cleanup EXIT
 
 echo "[profile] starting tegrastats..."
-stdbuf -oL tegrastats --interval "${INTERVAL_MS}" > "${TEGRALOG}" 2>&1 &
+stdbuf -oL tegrastats --interval "${INTERVAL_MS}" 2>&1 | while IFS= read -r line; do
+  echo "$(date +%s%3N) ${line}"
+done > "${TEGRALOG}" &
 TEGRAPID=$!
 
 # Give tegrastats a short time to start and emit initial samples.
