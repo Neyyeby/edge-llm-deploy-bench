@@ -31,11 +31,11 @@ SAMPLER="${SAMPLER:-greedy}"
 
 INTERVAL_MS="${INTERVAL_MS:-100}"
 
-RUN_TAG="$(date +%Y%m%d_%H%M%S)"
-CASE_NAME="${MODEL_NAME}_${SAMPLER}_n${N_PREDICT}_ctx${CTX}_profile_${RUN_TAG}"
+PROFILE_RUN_TAG="${PROFILE_RUN_TAG:-$(date +%Y%m%d_%H%M%S)}"
+CASE_NAME="${CASE_NAME:-${MODEL_NAME}_${SAMPLER}_n${N_PREDICT}_ctx${CTX}_profile_${PROFILE_RUN_TAG}}"
 
 PROFILE_ROOT="${PROJECT_ROOT}/outputs/profiling"
-RUN_DIR="${PROFILE_ROOT}/runs/${RUN_TAG}"
+RUN_DIR="${PROFILE_ROOT}/runs/${PROFILE_RUN_TAG}"
 mkdir -p "${RUN_DIR}"
 
 RUNTIME_JSONL="${RUN_DIR}/${CASE_NAME}.jsonl"
@@ -49,6 +49,7 @@ export LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${LD_LIBRARY_PATH:-}"
 echo "============================================================"
 echo " EdgeLLM Runtime + tegrastats Profiler"
 echo "============================================================"
+echo "[info] PROFILE_RUN_TAG = ${PROFILE_RUN_TAG}"
 echo "[info] PROJECT_ROOT  = ${PROJECT_ROOT}"
 echo "[info] BIN           = ${BIN}"
 echo "[info] MODEL_PATH    = ${MODEL_PATH}"
