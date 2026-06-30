@@ -1,0 +1,1 @@
+Continue writing technical notes about LLM inference optimization. Do not conclude early. Write a long paragraph covering KV cache, prefill, decode, quantization, memory bandwidth, GPU utilization, power consumption, thermal behavior, and edge deployment constraints.
