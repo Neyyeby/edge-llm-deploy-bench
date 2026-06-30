@@ -1,58 +1,173 @@
+
 # EdgeLLM-DeployBench Model Registry
+
 #
+
 # 说明：
+
 # 1. 模型权重文件不提交到 Git。
+
 # 2. GGUF 模型统一放在 /home/seeed/models/llm/。
-# 3. 本文件只记录模型路径、量化格式、用途和当前状态。
-# 4. 后续下载模型后，可以将实际文件重命名为本文件中的 path 名称，方便脚本统一调用。
+
+# 3. 本文件记录模型路径、量化格式、用途和当前状态。
+
+# 4. enabled=true 的模型会被阶段 4 Quantization Pareto 脚本自动纳入测试。
+
+
 
 model_root: /home/seeed/models/llm
 
+
+
 models:
+
   - name: qwen2.5-0.5b-instruct-q4_k_m
+
+    short_name: qwen05b_q4_k_m
+
     family: qwen
+
     architecture: decoder_only_transformer
+
     format: gguf
+
+    model_size: 0.5B
+
     quant: q4_k_m
+
     path: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
-    status: pending_download
-    purpose: first_run_baseline
+
+    status: available
+
+    enabled: true
+
+    purpose: quantization_pareto_baseline
+
     notes: >
-      第一个 Jetson llama.cpp 首跑模型。模型较小，中文能力可用，
-      适合作为端侧 LLM 部署的 first baseline。
+
+      当前 RuntimeLab 的 baseline 模型。模型较小，适合作为 Jetson Orin Nano
+
+      端侧 LLM 部署、benchmark 和 profiling 的首个基准模型。
+
+
 
   - name: qwen2.5-0.5b-instruct-q8_0
+
+    short_name: qwen05b_q8_0
+
     family: qwen
+
     architecture: decoder_only_transformer
+
     format: gguf
+
+    model_size: 0.5B
+
     quant: q8_0
+
     path: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q8_0.gguf
-    status: planned
+
+    status: available
+
+    enabled: true
+
     purpose: quantization_comparison
+
     notes: >
-      与 Q4_K_M 进行量化对比，观察 Q8_0 在模型大小、内存占用、
-      tok/s、TTFT、TPOT 上的变化。
+
+      与 0.5B Q4_K_M 进行同模型不同量化对比，观察 Q8_0 在模型文件大小、
+
+      内存占用、TTFT、TPOT、GPU 利用率和功耗上的变化。
+
+
 
   - name: qwen2.5-1.5b-instruct-q4_k_m
-    family: qwen
-    architecture: decoder_only_transformer
-    format: gguf
-    quant: q4_k_m
-    path: /home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf
-    status: planned
-    purpose: larger_model_baseline
-    notes: >
-      第二阶段扩大模型规模，用于比较 0.5B 与 1.5B 在 Jetson Orin Nano
-      上的性能、内存、功耗和稳定性差异。
 
-  - name: tinyllama-1.1b-chat-q4_k_m
-    family: tinyllama
+    short_name: qwen15b_q4_k_m
+
+    family: qwen
+
     architecture: decoder_only_transformer
+
     format: gguf
+
+    model_size: 1.5B
+
     quant: q4_k_m
-    path: /home/seeed/models/llm/tinyllama-1.1b-chat-q4_k_m.gguf
-    status: planned
-    purpose: cross_model_comparison
+
+    path: /home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf
+
+    status: available
+
+    enabled: true
+
+    purpose: model_size_comparison
+
     notes: >
-      用于和 Qwen 小模型进行横向对比，观察不同模型家族在同一 Jetson
-      平台上的运行表现。
+
+      用于与 0.5B Q4_K_M 对比，分析模型规模从 0.5B 扩大到 1.5B 后，
+
+      在 Jetson Orin Nano 上的 latency、RAM、GPU 利用率和功耗变化。
+
+
+
+  - name: qwen2.5-1.5b-instruct-q8_0
+
+    short_name: qwen15b_q8_0
+
+    family: qwen
+
+    architecture: decoder_only_transformer
+
+    format: gguf
+
+    model_size: 1.5B
+
+    quant: q8_0
+
+    path: /home/seeed/models/llm/qwen2.5-1.5b-instruct-q8_0.gguf
+
+    status: available
+
+    enabled: true
+
+    purpose: quantization_and_model_size_comparison
+
+    notes: >
+
+      用于与 1.5B Q4_K_M 进行同规模不同量化对比，同时也可与 0.5B Q8_0
+
+      进行同量化不同模型规模对比。该模型预计对 RAM、GPU 和功耗压力更高，
+
+      需要重点观察是否稳定运行。
+
+
+
+  - name: qwen2.5-0.5b-instruct-q5_k_m
+
+    short_name: qwen05b_q5_k_m
+
+    family: qwen
+
+    architecture: decoder_only_transformer
+
+    format: gguf
+
+    model_size: 0.5B
+
+    quant: q5_k_m
+
+    path: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q5_k_m.gguf
+
+    status: missing
+
+    enabled: false
+
+    purpose: future_quantization_comparison
+
+    notes: >
+
+      当前本地尚未发现该模型文件。后续如果下载 Q5_K_M，可将 status 改为
+
+      available，并将 enabled 改为 true，用于补充 Q4/Q5/Q8 量化对比。
+
