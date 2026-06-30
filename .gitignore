@@ -80,3 +80,6 @@ outputs/benchmark/summary/*.csv
 
 # Profiling generated outputs
 outputs/profiling/
+
+# Quantization Pareto generated outputs
+outputs/quant_pareto/
