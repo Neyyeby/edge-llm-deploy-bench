@@ -10,6 +10,39 @@ set(LLAMA_CPP_INCLUDE_DIR "${LLAMA_CPP_ROOT}/include")
 set(LLAMA_CPP_GGML_INCLUDE_DIR "${LLAMA_CPP_ROOT}/ggml/include")
 set(LLAMA_CPP_BIN_DIR "${LLAMA_CPP_ROOT}/build/bin")
 
+# ------------------------------------------------------------
+# Common helper for llama.cpp linked executables
+# ------------------------------------------------------------
+function(link_llama_cpp TARGET_NAME)
+    target_include_directories(${TARGET_NAME} PRIVATE
+        ${LLAMA_CPP_INCLUDE_DIR}
+        ${LLAMA_CPP_GGML_INCLUDE_DIR}
+    )
+
+    target_link_directories(${TARGET_NAME} PRIVATE
+        ${LLAMA_CPP_BIN_DIR}
+    )
+
+    target_link_libraries(${TARGET_NAME} PRIVATE
+        llama
+        ggml
+        ggml-base
+        ggml-cpu
+        ggml-cuda
+        pthread
+        dl
+        m
+    )
+
+    set_target_properties(${TARGET_NAME} PROPERTIES
+        BUILD_RPATH "${LLAMA_CPP_BIN_DIR}"
+        INSTALL_RPATH "${LLAMA_CPP_BIN_DIR}"
+    )
+endfunction()
+
+# ------------------------------------------------------------
+# Main EdgeLLM Runtime executable
+# ------------------------------------------------------------
 add_executable(edge_llm_runtime
     benchmark/main.cpp
     llama_runtime/LlamaRuntime.cpp
@@ -18,26 +51,15 @@ add_executable(edge_llm_runtime
 target_include_directories(edge_llm_runtime PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/common
     ${CMAKE_CURRENT_SOURCE_DIR}/llama_runtime
-    ${LLAMA_CPP_INCLUDE_DIR}
-    ${LLAMA_CPP_GGML_INCLUDE_DIR}
 )
 
-target_link_directories(edge_llm_runtime PRIVATE
-    ${LLAMA_CPP_BIN_DIR}
+link_llama_cpp(edge_llm_runtime)
+
+# ------------------------------------------------------------
+# Prompt Cache Benchmark executable
+# ------------------------------------------------------------
+add_executable(prompt_cache_bench
+    prompt_cache_bench/main.cpp
 )
 
-target_link_libraries(edge_llm_runtime PRIVATE
-    llama
-    ggml
-    ggml-base
-    ggml-cpu
-    ggml-cuda
-    pthread
-    dl
-    m
-)
-
-set_target_properties(edge_llm_runtime PROPERTIES
-    BUILD_RPATH "${LLAMA_CPP_BIN_DIR}"
-    INSTALL_RPATH "${LLAMA_CPP_BIN_DIR}"
-)
+link_llama_cpp(prompt_cache_bench)
