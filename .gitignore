@@ -83,3 +83,6 @@ outputs/profiling/
 
 # Quantization Pareto generated outputs
 outputs/quant_pareto/
+
+# Prompt Cache generated outputs
+outputs/prompt_cache/

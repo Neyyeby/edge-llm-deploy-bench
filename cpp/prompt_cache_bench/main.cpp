@@ -34,6 +34,12 @@ struct Config {
     std::string prefix_file = "prompts/cache/prefix_corpus.txt";
     std::string query_file  = "prompts/cache/query_1.txt";
 
+    std::string case_name = "prompt_cache_case";
+    std::string model_name = "unknown_model";
+    std::string model_size = "unknown_size";
+    std::string quant = "unknown_quant";
+    std::string csv_output;
+
     int n_gpu_layers = 999;
     int n_ctx = 2048;
     int n_threads = 4;
@@ -93,7 +99,12 @@ void print_help(const char* prog) {
         << "  --ctx <int>             Context length\n"
         << "  --ngl <int>             Number of GPU layers\n"
         << "  --threads <int>         CPU threads\n"
-        << "  --help                  Show help\n";
+        << "  --help                  Show help\n"
+        << "  --case-name <name>      Benchmark case name\n"
+        << "  --model-name <name>     Short model name\n"
+        << "  --model-size <size>     Model size label\n"
+        << "  --quant <quant>         Quantization label\n"
+        << "  --csv-output <path>     Append one summary row to CSV\n";
 }
 
 Config parse_args(int argc, char** argv) {
@@ -115,6 +126,16 @@ Config parse_args(int argc, char** argv) {
             cfg.prefix_file = require_value(arg);
         } else if (arg == "--query-file") {
             cfg.query_file = require_value(arg);
+        } else if (arg == "--case-name") {
+            cfg.case_name = require_value(arg);
+        } else if (arg == "--model-name") {
+            cfg.model_name = require_value(arg);
+        } else if (arg == "--model-size") {
+            cfg.model_size = require_value(arg);
+        } else if (arg == "--quant") {
+            cfg.quant = require_value(arg);
+        } else if (arg == "--csv-output") {
+            cfg.csv_output = require_value(arg);
         } else if (arg == "--prefix-tokens") {
             cfg.prefix_tokens = std::stoi(require_value(arg));
         } else if (arg == "--n-predict") {
@@ -597,6 +618,151 @@ double safe_div(double a, double b) {
     return a / b;
 }
 
+
+std::string bool_str(bool value) {
+    return value ? "true" : "false";
+}
+
+std::string csv_escape(const std::string& value) {
+    bool need_quote = false;
+
+    for (char c : value) {
+        if (c == ',' || c == '"' || c == '\n' || c == '\r') {
+            need_quote = true;
+            break;
+        }
+    }
+
+    if (!need_quote) {
+        return value;
+    }
+
+    std::string out = "\"";
+
+    for (char c : value) {
+        if (c == '"') {
+            out += "\"\"";
+        } else {
+            out += c;
+        }
+    }
+
+    out += "\"";
+    return out;
+}
+
+bool file_exists(const std::string& path) {
+    std::ifstream ifs(path);
+    return ifs.good();
+}
+
+void write_csv_summary(
+    const Config& cfg,
+    const PrefixState& prefix_state,
+    const RunResult& full_baseline,
+    const RunResult& split_baseline,
+    const RunResult& cached,
+    double cached_restore_ms,
+    bool full_vs_split_match,
+    bool split_vs_cached_match,
+    bool full_vs_cached_match,
+    int full_tokens,
+    int prefix_tokens,
+    int suffix_tokens
+) {
+    if (cfg.csv_output.empty()) {
+        return;
+    }
+
+    const bool write_header = !file_exists(cfg.csv_output);
+
+    std::ofstream ofs(cfg.csv_output, std::ios::app);
+    if (!ofs) {
+        throw std::runtime_error("failed to open csv output: " + cfg.csv_output);
+    }
+
+    const bool state_snapshot_correct = split_vs_cached_match;
+
+    const double cached_restore_plus_suffix_ms =
+        cached_restore_ms + cached.prompt_eval.eval_ms;
+
+    const double full_to_cached_suffix_prefill_speedup =
+        safe_div(full_baseline.prompt_eval.eval_ms, cached.prompt_eval.eval_ms);
+
+    const double full_to_cached_effective_prefill_speedup =
+        safe_div(full_baseline.prompt_eval.eval_ms, cached_restore_plus_suffix_ms);
+
+    const double full_to_cached_ttft_speedup =
+        safe_div(full_baseline.decode.ttft_ms, cached.decode.ttft_ms);
+
+    const double split_to_cached_ttft_speedup =
+        safe_div(split_baseline.decode.ttft_ms, cached.decode.ttft_ms);
+
+    if (write_header) {
+        ofs
+            << "case_name,"
+            << "model_name,model_size,quant,model_path,"
+            << "prefix_file,query_file,"
+            << "ctx,ngl,threads,prefix_tokens_requested,prefix_tokens_used,suffix_tokens,full_tokens,n_predict,"
+            << "prefix_prefill_ms,state_size_mb,state_save_ms,state_restore_ms,cached_restore_plus_suffix_ms,"
+            << "full_batch_prompt_eval_ms,split_prompt_eval_ms,cached_suffix_eval_ms,"
+            << "full_to_cached_suffix_prefill_speedup,full_to_cached_effective_prefill_speedup,"
+            << "full_batch_ttft_ms,split_ttft_ms,cached_ttft_ms,"
+            << "full_to_cached_ttft_speedup,split_to_cached_ttft_speedup,"
+            << "full_batch_tpot_ms,split_tpot_ms,cached_tpot_ms,"
+            << "full_batch_generated_tokens,split_generated_tokens,cached_generated_tokens,"
+            << "full_vs_split_match,split_vs_cached_match,full_vs_cached_match,state_snapshot_correct,"
+            << "full_vs_split_common_prefix_tokens,split_vs_cached_common_prefix_tokens,full_vs_cached_common_prefix_tokens"
+            << "\n";
+    }
+
+    ofs
+        << csv_escape(cfg.case_name) << ","
+        << csv_escape(cfg.model_name) << ","
+        << csv_escape(cfg.model_size) << ","
+        << csv_escape(cfg.quant) << ","
+        << csv_escape(cfg.model_path) << ","
+        << csv_escape(cfg.prefix_file) << ","
+        << csv_escape(cfg.query_file) << ","
+        << cfg.n_ctx << ","
+        << cfg.n_gpu_layers << ","
+        << cfg.n_threads << ","
+        << cfg.prefix_tokens << ","
+        << prefix_tokens << ","
+        << suffix_tokens << ","
+        << full_tokens << ","
+        << cfg.n_predict << ","
+        << prefix_state.prefix_prefill_ms << ","
+        << prefix_state.state_size_mb << ","
+        << prefix_state.state_save_ms << ","
+        << cached_restore_ms << ","
+        << cached_restore_plus_suffix_ms << ","
+        << full_baseline.prompt_eval.eval_ms << ","
+        << split_baseline.prompt_eval.eval_ms << ","
+        << cached.prompt_eval.eval_ms << ","
+        << full_to_cached_suffix_prefill_speedup << ","
+        << full_to_cached_effective_prefill_speedup << ","
+        << full_baseline.decode.ttft_ms << ","
+        << split_baseline.decode.ttft_ms << ","
+        << cached.decode.ttft_ms << ","
+        << full_to_cached_ttft_speedup << ","
+        << split_to_cached_ttft_speedup << ","
+        << full_baseline.decode.tpot_ms << ","
+        << split_baseline.decode.tpot_ms << ","
+        << cached.decode.tpot_ms << ","
+        << full_baseline.decode.generated_tokens.size() << ","
+        << split_baseline.decode.generated_tokens.size() << ","
+        << cached.decode.generated_tokens.size() << ","
+        << bool_str(full_vs_split_match) << ","
+        << bool_str(split_vs_cached_match) << ","
+        << bool_str(full_vs_cached_match) << ","
+        << bool_str(state_snapshot_correct) << ","
+        << common_prefix_len(full_baseline.decode.generated_tokens, split_baseline.decode.generated_tokens) << ","
+        << common_prefix_len(split_baseline.decode.generated_tokens, cached.decode.generated_tokens) << ","
+        << common_prefix_len(full_baseline.decode.generated_tokens, cached.decode.generated_tokens)
+        << "\n";
+}
+
 void print_result_summary(
     const Config& cfg,
     const PrefixState& prefix_state,
@@ -849,6 +1015,21 @@ int main(int argc, char** argv) {
         }
 
         print_result_summary(
+            cfg,
+            prefix_state,
+            full_baseline,
+            split_baseline,
+            cached,
+            state_restore_ms,
+            full_vs_split_match,
+            split_vs_cached_match,
+            full_vs_cached_match,
+            static_cast<int>(full_tokens.size()),
+            static_cast<int>(prefix_tokens.size()),
+            static_cast<int>(suffix_tokens.size())
+        );
+
+        write_csv_summary(
             cfg,
             prefix_state,
             full_baseline,
