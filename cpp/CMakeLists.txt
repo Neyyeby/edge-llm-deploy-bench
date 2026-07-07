@@ -63,3 +63,12 @@ add_executable(prompt_cache_bench
 )
 
 link_llama_cpp(prompt_cache_bench)
+
+# ------------------------------------------------------------
+# KV Sequence Prefix Cache Benchmark executable
+# ------------------------------------------------------------
+add_executable(kv_sequence_cache_bench
+    kv_sequence_cache_bench/main.cpp
+)
+
+link_llama_cpp(kv_sequence_cache_bench)
