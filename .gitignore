@@ -86,3 +86,6 @@ outputs/quant_pareto/
 
 # Prompt Cache generated outputs
 outputs/prompt_cache/
+
+# KV sequence cache generated benchmark artifacts
+outputs/kv_sequence_cache/

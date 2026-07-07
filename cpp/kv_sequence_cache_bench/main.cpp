@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -28,6 +29,10 @@ namespace {
         std::string model_path;
         std::string prefix_file = "prompts/cache/prefix_corpus_long.txt";
         std::string query_file  = "prompts/cache/query_1.txt";
+
+        std::string csv_out;
+        std::string case_name = "kv_seq_cache";
+        int repeat_id = 0;
 
         int n_gpu_layers = 999;
         int n_ctx = 2048;
@@ -73,6 +78,7 @@ namespace {
         double seq_remove_ms = 0.0;
 
         llama_pos worker_pos_max_after_copy = -1;
+        llama_pos cache_pos_max_after_worker_remove = -1;
         bool worker_remove_ok = false;
     };
 
@@ -101,6 +107,9 @@ namespace {
             << "  --ctx <int>             Context length\n"
             << "  --ngl <int>             Number of GPU layers\n"
             << "  --threads <int>         CPU threads\n"
+            << "  --csv-out <path>        Append benchmark result to CSV\n"
+            << "  --case-name <name>      Case name written to CSV\n"
+            << "  --repeat-id <int>       Repeat id written to CSV\n"
             << "  --help                  Show help\n";
     }
 
@@ -133,6 +142,12 @@ namespace {
                 cfg.n_gpu_layers = std::stoi(require_value(arg));
             } else if (arg == "--threads") {
                 cfg.n_threads = std::stoi(require_value(arg));
+            } else if (arg == "--csv-out") {
+                cfg.csv_out = require_value(arg);
+            } else if (arg == "--case-name") {
+                cfg.case_name = require_value(arg);
+            } else if (arg == "--repeat-id") {
+                cfg.repeat_id = std::stoi(require_value(arg));
             } else if (arg == "--help" || arg == "-h") {
                 print_help(argv[0]);
                 std::exit(0);
@@ -509,6 +524,9 @@ namespace {
             llama_memory_seq_rm(mem, cache.worker_seq_id, -1, -1);
         result.seq_remove_ms = remove_timer.elapsed_ms();
 
+        result.cache_pos_max_after_worker_remove =
+            llama_memory_seq_pos_max(mem, cache.cache_seq_id);
+
         return result;  
     }
 
@@ -580,6 +598,147 @@ namespace {
         return a / b;
     }
 
+    std::string csv_escape(const std::string& s) {
+        bool need_quote = false;
+
+        for (char c : s) {
+            if (c == ',' || c == '"' || c == '\n' || c == '\r') {
+                need_quote = true;
+                break;
+            }
+        }
+
+        if (!need_quote) {
+            return s;
+        }
+
+        std::string out;
+        out.reserve(s.size() + 2);
+        out.push_back('"');
+
+        for (char c : s) {
+            if (c == '"') {
+                out += "\"\"";
+            } else {
+                out.push_back(c);
+            }
+        }
+
+        out.push_back('"');
+        return out;
+    }
+
+    void append_csv_result(
+        const Config& cfg,
+        const KvSeqCache& cache,
+        const RunResult& split_ref,
+        const KvCachedResult& kv_cached,
+        bool split_vs_kv_match,
+        int prefix_tokens,
+        int suffix_tokens,
+        int full_tokens
+    ) {
+        if (cfg.csv_out.empty()) {
+            return;
+        }
+
+        bool need_header = true;
+        {
+            std::ifstream check(cfg.csv_out);
+            if (check.good() && check.peek() != std::ifstream::traits_type::eof()) {
+                need_header = false;
+            }
+        }
+
+        std::ofstream ofs(cfg.csv_out, std::ios::app);
+        if (!ofs) {
+            throw std::runtime_error("failed to open csv_out: " + cfg.csv_out);
+        }
+
+        const double kv_effective_prefill_ms =
+            kv_cached.seq_copy_ms + kv_cached.run.prompt_eval.eval_ms;
+
+        const double split_to_kv_ttft_speedup =
+            safe_div(split_ref.decode.ttft_ms, kv_cached.run.decode.ttft_ms);
+
+        const double split_to_kv_eval_speedup =
+            safe_div(split_ref.prompt_eval.eval_ms, kv_effective_prefill_ms);
+
+        if (need_header) {
+            ofs
+                << "case_name,"
+                << "repeat_id,"
+                << "model_path,"
+                << "prefix_file,"
+                << "query_file,"
+                << "ctx,"
+                << "ngl,"
+                << "threads,"
+                << "prefix_tokens,"
+                << "suffix_tokens,"
+                << "full_tokens,"
+                << "n_predict,"
+                << "cache_seq_id,"
+                << "worker_seq_id,"
+                << "cache_pos_max,"
+                << "worker_pos_max_after_copy,"
+                << "prefix_build_ms,"
+                << "seq_copy_ms,"
+                << "cached_suffix_eval_ms,"
+                << "kv_effective_prefill_ms,"
+                << "seq_remove_ms,"
+                << "worker_remove_ok,"
+                << "split_prompt_eval_ms,"
+                << "split_ttft_ms,"
+                << "split_tpot_ms,"
+                << "kv_cached_ttft_ms,"
+                << "kv_cached_tpot_ms,"
+                << "split_to_kv_ttft_speedup,"
+                << "split_to_kv_eval_speedup,"
+                << "split_vs_kv_match,"
+                << "split_vs_kv_common_prefix_tokens,"
+                << "split_generated_tokens,"
+                << "kv_cached_generated_tokens"
+                << "\n";
+        }
+
+        ofs
+            << csv_escape(cfg.case_name) << ","
+            << cfg.repeat_id << ","
+            << csv_escape(cfg.model_path) << ","
+            << csv_escape(cfg.prefix_file) << ","
+            << csv_escape(cfg.query_file) << ","
+            << cfg.n_ctx << ","
+            << cfg.n_gpu_layers << ","
+            << cfg.n_threads << ","
+            << prefix_tokens << ","
+            << suffix_tokens << ","
+            << full_tokens << ","
+            << cfg.n_predict << ","
+            << cache.cache_seq_id << ","
+            << cache.worker_seq_id << ","
+            << cache.cache_pos_max << ","
+            << kv_cached.worker_pos_max_after_copy << ","
+            << cache.prefix_build_ms << ","
+            << kv_cached.seq_copy_ms << ","
+            << kv_cached.run.prompt_eval.eval_ms << ","
+            << kv_effective_prefill_ms << ","
+            << kv_cached.seq_remove_ms << ","
+            << (kv_cached.worker_remove_ok ? 1 : 0) << ","
+            << split_ref.prompt_eval.eval_ms << ","
+            << split_ref.decode.ttft_ms << ","
+            << split_ref.decode.tpot_ms << ","
+            << kv_cached.run.decode.ttft_ms << ","
+            << kv_cached.run.decode.tpot_ms << ","
+            << split_to_kv_ttft_speedup << ","
+            << split_to_kv_eval_speedup << ","
+            << (split_vs_kv_match ? 1 : 0) << ","
+            << common_prefix_len(split_ref.decode.generated_tokens, kv_cached.run.decode.generated_tokens) << ","
+            << split_ref.decode.generated_tokens.size() << ","
+            << kv_cached.run.decode.generated_tokens.size()
+            << "\n";
+    }
+
     void print_summary(
         const Config& cfg,
         const KvSeqCache& cache,
@@ -629,6 +788,7 @@ namespace {
         std::cout << "kv_effective_prefill_ms            = " << kv_effective_prefill_ms << "\n";
         std::cout << "seq_remove_ms                      = " << kv_cached.seq_remove_ms << "\n";
         std::cout << "worker_remove_ok                   = " << (kv_cached.worker_remove_ok ? "true" : "false") << "\n";
+        std::cout << "cache_pos_max_after_worker_remove  = " << kv_cached.cache_pos_max_after_worker_remove << "\n";
 
         std::cout << "------------------------------------------------------------\n";
         std::cout << "[reference split baseline]\n";
@@ -762,6 +922,17 @@ int main(int argc, char** argv) {
         }
 
         print_summary(
+            cfg,
+            cache,
+            split_ref,
+            kv_cached,
+            split_vs_kv_match,
+            static_cast<int>(prefix_tokens.size()),
+            static_cast<int>(suffix_tokens.size()),
+            full_tokens
+        );
+
+        append_csv_result(
             cfg,
             cache,
             split_ref,
