@@ -72,3 +72,12 @@ add_executable(kv_sequence_cache_bench
 )
 
 link_llama_cpp(kv_sequence_cache_bench)
+
+# ------------------------------------------------------------
+# Prefix Cache Manager Benchmark executable
+# ------------------------------------------------------------
+add_executable(prefix_cache_manager_bench
+    prefix_cache_manager_bench/main.cpp
+)
+
+link_llama_cpp(prefix_cache_manager_bench)
