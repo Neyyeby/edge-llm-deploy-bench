@@ -47,6 +47,10 @@ struct Config {
 
     int max_cache_entries = 2;
     int n_predict = 32;
+
+    std::string csv_out;
+    std::string case_name = "prefix_cache_manager";
+    int repeat_id = 0;
 };
 
 void print_help(const char* prog) {
@@ -61,6 +65,9 @@ void print_help(const char* prog) {
         << "  --threads <int>           CPU threads\n"
         << "  --max-cache-entries <int> Max number of cached prefixes\n"
         << "  --n-predict <int>         Number of generated tokens\n"
+        << "  --csv-out <path>        Append per-request benchmark result to CSV\n"
+        << "  --case-name <name>      Case name written to CSV\n"
+        << "  --repeat-id <int>       Repeat id written to CSV\n"
         << "  --help                    Show help\n";
 }
 
@@ -92,7 +99,13 @@ Config parse_args(int argc, char** argv) {
         } else if (arg == "--max-cache-entries") {
             cfg.max_cache_entries = std::stoi(require_value(arg));
         } else if (arg == "--n-predict") {
-            cfg.n_predict = std::stoi(require_value(arg));
+            cfg.n_predict = std::stoi(require_value(arg));        
+        } else if (arg == "--csv-out") {
+            cfg.csv_out = require_value(arg);
+        } else if (arg == "--case-name") {
+            cfg.case_name = require_value(arg);
+        } else if (arg == "--repeat-id") {
+            cfg.repeat_id = std::stoi(require_value(arg));
         } else if (arg == "--help" || arg == "-h") {
             print_help(argv[0]);
             std::exit(0);
@@ -1042,6 +1055,126 @@ void print_request_result(
               << "\n";
 }
 
+double safe_div(double a, double b) {
+    return b > 0.0 ? a / b : 0.0;
+}
+
+std::string csv_escape(const std::string& s) {
+    bool need_quote = false;
+
+    for (char c : s) {
+        if (c == ',' || c == '"' || c == '\n' || c == '\r') {
+            need_quote = true;
+            break;
+        }
+    }
+
+    if (!need_quote) {
+        return s;
+    }
+
+    std::string out;
+    out.push_back('"');
+
+    for (char c : s) {
+        if (c == '"') {
+            out += "\"\"";
+        } else {
+            out.push_back(c);
+        }
+    }
+
+    out.push_back('"');
+    return out;
+}
+
+void append_csv_request(
+    const Config& cfg,
+    int step,
+    const PrefixWorkloadItem& prefix,
+    const QueryWorkloadItem& query,
+    const RunResult& baseline,
+    const CachedRequestResult& cached,
+    bool match
+) {
+    if (cfg.csv_out.empty()) {
+        return;
+    }
+
+    bool need_header = true;
+    {
+        std::ifstream check(cfg.csv_out);
+        if (check.good() && check.peek() != std::ifstream::traits_type::eof()) {
+            need_header = false;
+        }
+    }
+
+    std::ofstream ofs(cfg.csv_out, std::ios::app);
+    if (!ofs) {
+        throw std::runtime_error("failed to open csv_out: " + cfg.csv_out);
+    }
+
+    const double ttft_speedup =
+        safe_div(baseline.decode.ttft_ms, cached.decode.ttft_ms);
+
+    const double effective_prefill_speedup =
+        safe_div(baseline.prompt_eval.eval_ms, cached.effective_prefill_ms);
+
+    const double request_prefill_speedup =
+        safe_div(baseline.prompt_eval.eval_ms, cached.request_prefill_ms);
+
+    if (need_header) {
+        ofs
+            << "case_name,repeat_id,step,"
+            << "max_cache_entries,prefix_name,prefix_len,query_tokens,n_predict,"
+            << "hit,miss,evicted,cache_seq_id,worker_seq_id,evicted_seq_id,"
+            << "prefix_build_ms,seq_copy_ms,query_eval_ms,"
+            << "effective_prefill_ms,request_prefill_ms,"
+            << "baseline_prompt_eval_ms,baseline_ttft_ms,baseline_tpot_ms,"
+            << "cached_ttft_ms,cached_tpot_ms,"
+            << "ttft_speedup,effective_prefill_speedup,request_prefill_speedup,"
+            << "match,common_prefix_tokens,baseline_generated_tokens,cached_generated_tokens"
+            << "\n";
+    }
+
+    ofs
+        << csv_escape(cfg.case_name) << ","
+        << cfg.repeat_id << ","
+        << step << ","
+        << cfg.max_cache_entries << ","
+        << csv_escape(prefix.prefix_name) << ","
+        << prefix.prefix_tokens.size() << ","
+        << query.query_tokens.size() << ","
+        << cfg.n_predict << ","
+        << (cached.hit ? 1 : 0) << ","
+        << (cached.hit ? 0 : 1) << ","
+        << (cached.evicted ? 1 : 0) << ","
+        << cached.cache_seq_id << ","
+        << cached.worker_seq_id << ","
+        << cached.evicted_seq_id << ","
+        << cached.prefix_build_ms << ","
+        << cached.seq_copy_ms << ","
+        << cached.query_eval_ms << ","
+        << cached.effective_prefill_ms << ","
+        << cached.request_prefill_ms << ","
+        << baseline.prompt_eval.eval_ms << ","
+        << baseline.decode.ttft_ms << ","
+        << baseline.decode.tpot_ms << ","
+        << cached.decode.ttft_ms << ","
+        << cached.decode.tpot_ms << ","
+        << ttft_speedup << ","
+        << effective_prefill_speedup << ","
+        << request_prefill_speedup << ","
+        << (match ? 1 : 0) << ","
+        << common_prefix_len(
+               baseline.decode.generated_tokens,
+               cached.decode.generated_tokens
+           ) << ","
+        << baseline.decode.generated_tokens.size() << ","
+        << cached.decode.generated_tokens.size()
+        << "\n";
+}
+
 void print_final_summary(const PrefixCacheManager& manager) {
     const PrefixCacheStats& s = manager.stats();
 
@@ -1156,6 +1289,16 @@ int main(int argc, char** argv) {
             print_request_result(
                 static_cast<int>(i + 1),
                 prefix,
+                baseline,
+                cached,
+                match
+            );
+
+            append_csv_request(
+                cfg,
+                static_cast<int>(i + 1),
+                prefix,
+                query,
                 baseline,
                 cached,
                 match
