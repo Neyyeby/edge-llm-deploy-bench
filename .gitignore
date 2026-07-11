@@ -89,3 +89,6 @@ outputs/prompt_cache/
 
 # KV sequence cache generated benchmark artifacts
 outputs/kv_sequence_cache/
+
+# Prefix Cache Manager generated benchmark artifacts
+outputs/prefix_cache_manager/

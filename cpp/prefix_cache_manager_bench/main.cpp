@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include <random>
 
 namespace {
 
@@ -31,101 +32,6 @@ public:
 private:
     std::chrono::steady_clock::time_point start_;
 };
-
-// ============================================================
-// Config / Args
-// ============================================================
-
-struct Config {
-    std::string model_path;
-    std::string prefix_file = "prompts/cache/prefix_corpus_long.txt";
-    std::string query_file = "prompts/cache/query_1.txt";
-
-    int n_ctx = 4096;
-    int n_gpu_layers = 99;
-    int n_threads = 4;
-
-    int max_cache_entries = 2;
-    int n_predict = 32;
-
-    std::string csv_out;
-    std::string case_name = "prefix_cache_manager";
-    int repeat_id = 0;
-};
-
-void print_help(const char* prog) {
-    std::cout
-        << "Usage: " << prog << " --model <path> [options]\n\n"
-        << "Options:\n"
-        << "  --model <path>            GGUF model path\n"
-        << "  --prefix-file <path>      Prefix corpus text file\n"
-        << "  --query-file <path>       Query text file\n"
-        << "  --ctx <int>               Context length\n"
-        << "  --ngl <int>               Number of GPU layers\n"
-        << "  --threads <int>           CPU threads\n"
-        << "  --max-cache-entries <int> Max number of cached prefixes\n"
-        << "  --n-predict <int>         Number of generated tokens\n"
-        << "  --csv-out <path>        Append per-request benchmark result to CSV\n"
-        << "  --case-name <name>      Case name written to CSV\n"
-        << "  --repeat-id <int>       Repeat id written to CSV\n"
-        << "  --help                    Show help\n";
-}
-
-Config parse_args(int argc, char** argv) {
-    Config cfg;
-
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-
-        auto require_value = [&](const std::string& name) -> std::string {
-            if (i + 1 >= argc) {
-                throw std::runtime_error("missing value for argument: " + name);
-            }
-            return argv[++i];
-        };
-
-        if (arg == "--model") {
-            cfg.model_path = require_value(arg);
-        } else if (arg == "--prefix-file") {
-            cfg.prefix_file = require_value(arg);
-        } else if (arg == "--query-file") {
-            cfg.query_file = require_value(arg);
-        } else if (arg == "--ctx") {
-            cfg.n_ctx = std::stoi(require_value(arg));
-        } else if (arg == "--ngl") {
-            cfg.n_gpu_layers = std::stoi(require_value(arg));
-        } else if (arg == "--threads") {
-            cfg.n_threads = std::stoi(require_value(arg));
-        } else if (arg == "--max-cache-entries") {
-            cfg.max_cache_entries = std::stoi(require_value(arg));
-        } else if (arg == "--n-predict") {
-            cfg.n_predict = std::stoi(require_value(arg));        
-        } else if (arg == "--csv-out") {
-            cfg.csv_out = require_value(arg);
-        } else if (arg == "--case-name") {
-            cfg.case_name = require_value(arg);
-        } else if (arg == "--repeat-id") {
-            cfg.repeat_id = std::stoi(require_value(arg));
-        } else if (arg == "--help" || arg == "-h") {
-            print_help(argv[0]);
-            std::exit(0);
-        } else {
-            throw std::runtime_error("unknown argument: " + arg);
-        }
-    }
-
-    if (cfg.model_path.empty()) {
-        throw std::runtime_error("--model is required");
-    }
-    if (cfg.max_cache_entries <= 0) {
-        throw std::runtime_error("--max-cache-entries must be positive");
-    }
-    if (cfg.n_predict <= 0) {
-        throw std::runtime_error("--n-predict must be positive");
-    }
-
-    return cfg;
-}
 
 // ============================================================
 // Basic Types
@@ -165,6 +71,161 @@ struct QueryWorkloadItem {
     std::vector<llama_token> query_tokens;
 };
 
+// ============================================================
+// Config / Args
+// ============================================================
+
+struct Config {
+    std::string model_path;
+    std::string prefix_file = "prompts/cache/prefix_corpus_long.txt";
+    std::string query_file = "prompts/cache/query_1.txt";
+
+    int n_ctx = 4096;
+    int n_gpu_layers = 99;
+    int n_threads = 4;
+
+    int max_cache_entries = 2;
+    int n_predict = 32;
+
+    std::string csv_out;
+    std::string case_name = "prefix_cache_manager";
+    int repeat_id = 0;
+
+    std::string workload_mode = "smoke";
+    int num_prefixes = 16;
+    int prefix_min_len = 128;
+    int prefix_max_len = 1024;
+    int num_requests = 48;
+    int hot_prefix_count = 4;
+    double hot_prefix_ratio = 0.8;
+    int workload_seed = 12345;
+};
+
+void print_help(const char* prog) {
+    std::cout
+        << "Usage: " << prog << " --model <path> [options]\n\n"
+        << "Options:\n"
+        << "  --model <path>            GGUF model path\n"
+        << "  --prefix-file <path>      Prefix corpus text file\n"
+        << "  --query-file <path>       Query text file\n"
+        << "  --ctx <int>               Context length\n"
+        << "  --ngl <int>               Number of GPU layers\n"
+        << "  --threads <int>           CPU threads\n"
+        << "  --max-cache-entries <int> Max number of cached prefixes\n"
+        << "  --n-predict <int>         Number of generated tokens\n"
+        << "  --csv-out <path>        Append per-request benchmark result to CSV\n"
+        << "  --case-name <name>      Case name written to CSV\n"
+        << "  --repeat-id <int>       Repeat id written to CSV\n"
+        << "  --workload-mode <mode>   smoke or synthetic\n"
+        << "  --num-prefixes <int>     Number of synthetic prefixes\n"
+        << "  --prefix-min-len <int>   Minimum synthetic prefix length\n"
+        << "  --prefix-max-len <int>   Maximum synthetic prefix length\n"
+        << "  --num-requests <int>     Number of synthetic requests\n"
+        << "  --hot-prefix-count <int> Number of hot prefixes\n"
+        << "  --hot-prefix-ratio <float> Probability of choosing hot prefix\n"
+        << "  --workload-seed <int>    Synthetic workload random seed\n"
+        << "  --help                    Show help\n";
+}
+
+Config parse_args(int argc, char** argv) {
+    Config cfg;
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+
+        auto require_value = [&](const std::string& name) -> std::string {
+            if (i + 1 >= argc) {
+                throw std::runtime_error("missing value for argument: " + name);
+            }
+            return argv[++i];
+        };
+
+        if (arg == "--model") {
+            cfg.model_path = require_value(arg);
+        } else if (arg == "--prefix-file") {
+            cfg.prefix_file = require_value(arg);
+        } else if (arg == "--query-file") {
+            cfg.query_file = require_value(arg);
+        } else if (arg == "--ctx") {
+            cfg.n_ctx = std::stoi(require_value(arg));
+        } else if (arg == "--ngl") {
+            cfg.n_gpu_layers = std::stoi(require_value(arg));
+        } else if (arg == "--threads") {
+            cfg.n_threads = std::stoi(require_value(arg));
+        } else if (arg == "--max-cache-entries") {
+            cfg.max_cache_entries = std::stoi(require_value(arg));
+        } else if (arg == "--n-predict") {
+            cfg.n_predict = std::stoi(require_value(arg));        
+        } else if (arg == "--csv-out") {
+            cfg.csv_out = require_value(arg);
+        } else if (arg == "--case-name") {
+            cfg.case_name = require_value(arg);
+        } else if (arg == "--repeat-id") {
+            cfg.repeat_id = std::stoi(require_value(arg));
+        } else if (arg == "--workload-mode") {
+            cfg.workload_mode = require_value(arg);
+        } else if (arg == "--num-prefixes") {
+            cfg.num_prefixes = std::stoi(require_value(arg));
+        } else if (arg == "--prefix-min-len") {
+            cfg.prefix_min_len = std::stoi(require_value(arg));
+        } else if (arg == "--prefix-max-len") {
+            cfg.prefix_max_len = std::stoi(require_value(arg));
+        } else if (arg == "--num-requests") {
+            cfg.num_requests = std::stoi(require_value(arg));
+        } else if (arg == "--hot-prefix-count") {
+            cfg.hot_prefix_count = std::stoi(require_value(arg));
+        } else if (arg == "--hot-prefix-ratio") {
+            cfg.hot_prefix_ratio = std::stod(require_value(arg));
+        } else if (arg == "--workload-seed") {
+            cfg.workload_seed = std::stoi(require_value(arg));
+        } else if (arg == "--help" || arg == "-h") {
+            print_help(argv[0]);
+            std::exit(0);
+        } else {
+            throw std::runtime_error("unknown argument: " + arg);
+        }
+    }
+
+    if (cfg.model_path.empty()) {
+        throw std::runtime_error("--model is required");
+    }
+    if (cfg.max_cache_entries <= 0) {
+        throw std::runtime_error("--max-cache-entries must be positive");
+    }
+    if (cfg.n_predict <= 0) {
+        throw std::runtime_error("--n-predict must be positive");
+    }
+
+    if (cfg.workload_mode != "smoke" && cfg.workload_mode != "synthetic") {
+        throw std::runtime_error("--workload-mode must be smoke or synthetic");
+    }
+
+    if (cfg.num_prefixes <= 0) {
+        throw std::runtime_error("--num-prefixes must be positive");
+    }
+
+    if (cfg.prefix_min_len <= 0 || cfg.prefix_max_len <= 0) {
+        throw std::runtime_error("prefix lengths must be positive");
+    }
+
+    if (cfg.prefix_min_len > cfg.prefix_max_len) {
+        throw std::runtime_error("--prefix-min-len must be <= --prefix-max-len");
+    }
+
+    if (cfg.num_requests <= 0) {
+        throw std::runtime_error("--num-requests must be positive");
+    }
+
+    if (cfg.hot_prefix_count <= 0 || cfg.hot_prefix_count > cfg.num_prefixes) {
+        throw std::runtime_error("--hot-prefix-count must be in [1, num_prefixes]");
+    }
+
+    if (cfg.hot_prefix_ratio < 0.0 || cfg.hot_prefix_ratio > 1.0) {
+        throw std::runtime_error("--hot-prefix-ratio must be in [0, 1]");
+    }
+
+    return cfg;
+}
 
 // ============================================================
 // File / Token Helpers
@@ -291,7 +352,19 @@ std::vector<llama_token> slice_prefix (
     );
 }
 
-std::vector<PrefixWorkloadItem> build_prefix_workload(
+PrefixWorkloadItem make_prefix_item(
+    const std::string& name,
+    const std::vector<llama_token>& tokens
+) {
+    PrefixWorkloadItem item;
+    item.prefix_name = name;
+    item.prefix_len = static_cast<int>(tokens.size());
+    item.prefix_tokens = tokens;
+    item.prefix_hash = hash_tokens(tokens);
+    return item;
+}
+
+std::vector<PrefixWorkloadItem> build_smoke_prefix_workload(
     const std::vector<llama_token>& prefix_all
 ) {
     std::vector<PrefixWorkloadItem> prefixes;
@@ -302,17 +375,126 @@ std::vector<PrefixWorkloadItem> build_prefix_workload(
         {"prefix_C", 512},
     };
 
-    for(const auto& spec : specs) {
-        PrefixWorkloadItem item;
-        item.prefix_name = spec.first;
-        item.prefix_len = spec.second;
-        item.prefix_tokens = slice_prefix(prefix_all, item.prefix_len);
-        item.prefix_hash = hash_tokens(item.prefix_tokens);
-        prefixes.push_back(item);
+    for (const auto& spec : specs) {
+        prefixes.push_back(
+            make_prefix_item(
+                spec.first,
+                slice_prefix(prefix_all, spec.second)
+            )
+        );
     }
 
     return prefixes;
 }
+
+std::vector<PrefixWorkloadItem> build_synthetic_prefix_workload(
+    const Config& cfg,
+    const std::vector<llama_token>& prefix_all
+) {
+    if (static_cast<int>(prefix_all.size()) < cfg.prefix_max_len) {
+        throw std::runtime_error(
+            "prefix corpus does not have enough tokens for prefix_max_len"
+        );
+    }
+
+    std::vector<PrefixWorkloadItem> prefixes;
+    prefixes.reserve(static_cast<size_t>(cfg.num_prefixes));
+
+    const int available = static_cast<int>(prefix_all.size());
+    const int len_span = cfg.prefix_max_len - cfg.prefix_min_len + 1;
+
+    const int stride = std::max(
+        1,
+        (available - cfg.prefix_max_len) / std::max(1, cfg.num_prefixes - 1)
+    );
+
+    for (int i = 0; i < cfg.num_prefixes; ++i) {
+        //i * 37：用质数 37 作为乘子，把线性递增的 i 打散
+        //最终长度落在 [prefix_min_len, prefix_max_len] 区间内
+        const int prefix_len =
+            cfg.prefix_min_len + ((i * 37) % len_span);
+
+        const int max_start = available - prefix_len;
+        //start：i * stride 在 [0, max_start] 范围内循环取模
+        const int start = (i * stride) % (max_start + 1);
+        std::vector<llama_token> tokens(
+            prefix_all.begin() + start,
+            prefix_all.begin() + start + prefix_len
+        );
+
+        std::ostringstream name;
+        name << "prefix_" << std::setw(2) << std::setfill('0') << i;
+
+        prefixes.push_back(
+            make_prefix_item(name.str(), tokens)
+        );
+    }
+
+    return prefixes;
+}
+
+std::vector<PrefixWorkloadItem> build_prefix_workload(
+    const Config& cfg,
+    const std::vector<llama_token>& prefix_all
+) {
+    if (cfg.workload_mode == "smoke") {
+        return build_smoke_prefix_workload(prefix_all);
+    }
+
+    return build_synthetic_prefix_workload(cfg, prefix_all);
+}
+
+std::vector<int> build_smoke_request_sequence() {
+    return {0, 1, 0, 2, 1, 0};
+}
+
+std::vector<int> build_synthetic_request_sequence(
+    const Config& cfg,
+    int num_prefixes
+) {
+    if (num_prefixes <= 0) {
+        throw std::runtime_error("num_prefixes must be positive");
+    }
+
+    std::vector<int> sequence;
+    sequence.reserve(static_cast<size_t>(cfg.num_requests));
+
+    std::mt19937 rng(static_cast<uint32_t>(cfg.workload_seed));
+    std::bernoulli_distribution choose_hot(cfg.hot_prefix_ratio);
+
+    const int hot_count = std::min(cfg.hot_prefix_count, num_prefixes);
+
+    std::uniform_int_distribution<int> hot_dist(0, hot_count - 1);
+    std::uniform_int_distribution<int> cold_dist(
+        hot_count,
+        std::max(hot_count, num_prefixes - 1)
+    );
+
+    for (int i = 0; i < cfg.num_requests; ++i) {
+        const bool no_cold_prefix = hot_count >= num_prefixes;
+        const bool use_hot = no_cold_prefix || choose_hot(rng);
+
+        if (use_hot) {
+            sequence.push_back(hot_dist(rng));
+        } else {
+            sequence.push_back(cold_dist(rng));
+        }
+    }
+
+    return sequence;
+}
+
+std::vector<int> build_request_sequence(
+    const Config& cfg,
+    int num_prefixes
+) {
+    if (cfg.workload_mode == "smoke") {
+        return build_smoke_request_sequence();
+    }
+
+    return build_synthetic_request_sequence(cfg, num_prefixes);
+}
+
 
 // ============================================================
 // llama.cpp Runtime Helpers
@@ -325,7 +507,8 @@ llama_context* create_context(
     llama_context_params ctx_params = llama_context_default_params();
     
     ctx_params.n_ctx = static_cast<uint32_t>(cfg.n_ctx);
-    ctx_params.n_batch = static_cast<uint32_t>(cfg.n_ctx);
+    ctx_params.n_batch = 1024;
+    ctx_params.n_ubatch = 512;
 
     // cache seq ids: 0...(max_cache_entries - 1)
     // worker seq id: max_cache_entries
@@ -510,15 +693,15 @@ class PrefixCacheManager {
 public:
     explicit PrefixCacheManager(int max_cache_entries)
         : max_cache_entries_(max_cache_entries) {
-        if (max_cache_entries_ <= 0) {
-            throw std::runtime_error("max_cache_entries must be positive");
-        }
+            if (max_cache_entries_ <= 0) {
+                throw std::runtime_error("max_cache_entries must be positive");
+            }
 
-        for (int i = 0; i < max_cache_entries_; ++i) {
-            free_cache_seq_ids_.push_back(static_cast<llama_seq_id>(i));
-        }
+            for (int i = 0; i < max_cache_entries_; ++i) {
+                free_cache_seq_ids_.push_back(static_cast<llama_seq_id>(i));
+            }
 
-        worker_seq_id_ = static_cast<llama_seq_id>(max_cache_entries_);
+            worker_seq_id_ = static_cast<llama_seq_id>(max_cache_entries_);
     }
 
     llama_seq_id worker_seq_id() const {
@@ -961,7 +1144,8 @@ void print_token_mismatch(
 void print_workload_summary(
     const Config& cfg,
     const std::vector<PrefixWorkloadItem>& prefixes,
-    const QueryWorkloadItem& query
+    const QueryWorkloadItem& query,
+    const std::vector<int>& request_sequence
 ) {
     std::cout << "============================================================\n";
     std::cout << " PrefixCacheManager Real KV Workload\n";
@@ -974,6 +1158,11 @@ void print_workload_summary(
     std::cout << "threads           = " << cfg.n_threads << "\n";
     std::cout << "max_cache_entries = " << cfg.max_cache_entries << "\n";
     std::cout << "n_predict         = " << cfg.n_predict << "\n";
+    std::cout << "workload_mode     = " << cfg.workload_mode << "\n";
+    std::cout << "num_prefixes      = " << cfg.num_prefixes << "\n";
+    std::cout << "num_requests      = " << cfg.num_requests << "\n";
+    std::cout << "hot_prefix_count  = " << cfg.hot_prefix_count << "\n";
+    std::cout << "hot_prefix_ratio  = " << cfg.hot_prefix_ratio << "\n";
     std::cout << "------------------------------------------------------------\n";
 
     std::cout << "[prefixes]\n";
@@ -994,12 +1183,21 @@ void print_workload_summary(
 
     std::cout << "------------------------------------------------------------\n";
     std::cout << "[planned request sequence]\n";
-    std::cout << "1. prefix_A + query_1\n";
-    std::cout << "2. prefix_B + query_1\n";
-    std::cout << "3. prefix_A + query_1\n";
-    std::cout << "4. prefix_C + query_1\n";
-    std::cout << "5. prefix_B + query_1\n";
-    std::cout << "6. prefix_A + query_1\n";
+
+    const size_t preview_count = std::min<size_t>(request_sequence.size(), 30);
+
+    for (size_t i = 0; i < preview_count; ++i) {
+        const int prefix_index = request_sequence[i];
+        std::cout
+            << (i + 1) << ". "
+            << prefixes.at(static_cast<size_t>(prefix_index)).prefix_name
+            << " + " << query.query_name
+            << "\n";
+    }
+
+    if (request_sequence.size() > preview_count) {
+        std::cout << "... total_requests=" << request_sequence.size() << "\n";
+    }
     std::cout << "============================================================\n";
 }
 
@@ -1230,7 +1428,10 @@ int main(int argc, char** argv) {
         query.query_tokens = tokenize(vocab, query_text, false);
 
         const std::vector<PrefixWorkloadItem> prefixes =
-            build_prefix_workload(prefix_all);
+            build_prefix_workload(cfg, prefix_all);
+
+        const std::vector<int> request_sequence =
+            build_request_sequence(cfg, static_cast<int>(prefixes.size()));
 
         for (const auto& p : prefixes) {
             const int full_tokens =
@@ -1246,14 +1447,11 @@ int main(int argc, char** argv) {
         std::cout << "[info] model_load_ms = " << model_load_ms << "\n";
         std::cout << "[info] prefix_all_tokens = " << prefix_all.size() << "\n";
 
-        print_workload_summary(cfg, prefixes, query);
+        print_workload_summary(cfg, prefixes, query, request_sequence);
 
         llama_context* cached_ctx = create_context(model, cfg);
         PrefixCacheManager manager(cfg.max_cache_entries);
 
-        const std::vector<int> request_sequence = {
-            0, 1, 0, 2, 1, 0
-        };
 
         bool all_match = true;
 
