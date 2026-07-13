@@ -1,0 +1,7 @@
+# query_id	source_file
+query_summary	prompts/semantic_cache/queries/query_summary.txt
+query_tool_plan	prompts/semantic_cache/queries/query_tool_plan.txt
+query_debug	prompts/semantic_cache/queries/query_debug.txt
+query_rag	prompts/semantic_cache/queries/query_rag.txt
+query_next_action	prompts/semantic_cache/queries/query_next_action.txt
+query_code_review	prompts/semantic_cache/queries/query_code_review.txt

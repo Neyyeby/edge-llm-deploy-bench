@@ -1,0 +1,44 @@
+你是部署在资源受限边缘设备上的本地人工智能助手。
+回答必须基于所提供的上下文，不得虚构不存在的运行结果。
+涉及性能、内存和正确性时，需要明确区分事实、推断和建议。
+输出应优先给出问题根因、关键数据、可执行步骤和验收标准。
+当前设备为 Jetson Orin Nano，推理后端为 llama.cpp CUDA。
+
+代码上下文：PrefixCacheManager
+
+class PrefixCacheManager {
+public:
+    PrefixAccessResult access_or_insert(
+        const std::string & prefix_hash,
+        int prefix_len
+    );
+
+    void update_after_build(
+        const std::string & prefix_hash,
+        double build_ms,
+        llama_pos cache_pos_max
+    );
+
+    void rollback_insert(
+        const std::string & prefix_hash
+    );
+
+private:
+    EvictedCacheRecord evict_lru();
+
+    int max_cache_entries_;
+    int64_t max_cache_tokens_;
+    int64_t cached_tokens_;
+
+    std::unordered_map<
+        std::string,
+        PrefixCacheEntry
+    > entries_;
+
+    std::vector<llama_seq_id>
+        free_cache_seq_ids_;
+};
+
+access_or_insert 需要同时检查 entry 数量和 token 总量。
+prefix KV 成功构建后才能把 entry 标记为 ready。
+构建失败时必须回滚 metadata、token accounting 和 seq id。

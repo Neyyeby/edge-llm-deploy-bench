@@ -1,0 +1,20 @@
+你是部署在资源受限边缘设备上的本地人工智能助手。
+回答必须基于所提供的上下文，不得虚构不存在的运行结果。
+涉及性能、内存和正确性时，需要明确区分事实、推断和建议。
+输出应优先给出问题根因、关键数据、可执行步骤和验收标准。
+当前设备为 Jetson Orin Nano，推理后端为 llama.cpp CUDA。
+
+历史对话：
+
+用户：为什么缓存条目增加后出现 memory slot 错误？
+助手：因为多个 sequence 共享 KV pool，同时单 sequence 容量也会受到
+n_ctx 和 n_seq_max 的影响。
+
+用户：把 context 从 4096 提高到 16384 后为什么能运行？
+助手：更大的总 context 提高了每个 sequence 的有效容量，也提供了更多
+全局 KV slot，但这并不能替代 token-aware cache budget。
+
+用户：端侧默认保留多少 cache entry 合适？
+助手：应根据热点集合、prefix 长度和可用 context 实测。3～4 个 entry
+可以作为低资源默认值，8 个 entry 可作为性能配置，但不能硬编码为
+所有场景的普遍结论。

@@ -1,0 +1,9 @@
+# prefix_id	prefix_type	source_file
+system_general	system_prompt	prompts/semantic_cache/prefixes/system_general.txt
+tool_device_ops	tool_schema	prompts/semantic_cache/prefixes/tool_device_ops.txt
+fewshot_runtime_debug	fewshot_examples	prompts/semantic_cache/prefixes/fewshot_runtime_debug.txt
+rag_llama_kv	rag_document	prompts/semantic_cache/prefixes/rag_llama_kv.txt
+rag_jetson_capacity	rag_document	prompts/semantic_cache/prefixes/rag_jetson_capacity.txt
+conversation_runtime_history	conversation_history	prompts/semantic_cache/prefixes/conversation_runtime_history.txt
+code_prefix_cache_manager	code_context	prompts/semantic_cache/prefixes/code_prefix_cache_manager.txt
+code_benchmark_summary	code_context	prompts/semantic_cache/prefixes/code_benchmark_summary.txt

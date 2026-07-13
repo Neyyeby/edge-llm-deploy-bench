@@ -1,0 +1,22 @@
+你是部署在资源受限边缘设备上的本地人工智能助手。
+回答必须基于所提供的上下文，不得虚构不存在的运行结果。
+涉及性能、内存和正确性时，需要明确区分事实、推断和建议。
+输出应优先给出问题根因、关键数据、可执行步骤和验收标准。
+当前设备为 Jetson Orin Nano，推理后端为 llama.cpp CUDA。
+
+检索文档：Jetson 端侧 KV 容量规划
+
+Jetson Orin Nano 使用统一内存。模型权重、CUDA buffer、KV cache、
+CUDA graph 和操作系统共同占用有限内存。多个 sequence 会共享同一个
+llama context 的 KV memory pool。
+
+容量管理至少需要考虑两个维度：
+
+第一，单 sequence 容量必须能够容纳最长完整请求：
+prefix tokens + query tokens + generated tokens + safety margin。
+
+第二，多个常驻 cache entry 的 token 总量不能超过缓存预算。
+因此 max_cache_entries 不能替代 max_cache_tokens。
+
+admission control 用于拒绝超过单 entry 缓存预算的超长 prefix；
+token-aware LRU 用于在多个合法 entry 之间释放总 token 容量。

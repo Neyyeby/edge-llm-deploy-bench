@@ -13,6 +13,8 @@
 #include <unordered_map>
 #include <vector>
 #include <random>
+#include <cctype>
+#include <unordered_set>
 
 namespace {
 
@@ -58,10 +60,90 @@ struct RunResult {
     std::string output_text;
 };
 
+// ============================================================
+// Workload Types
+// ============================================================
+
+enum class PrefixType {
+    Smoke,
+    Synthetic,
+    SystemPrompt,
+    ToolSchema,
+    FewShotExamples,
+    RagDocument,
+    ConversationHistory,
+    CodeContext,
+};
+
+std::string prefix_type_to_string(PrefixType type) {
+    switch (type) {
+        case PrefixType::Smoke:
+            return "smoke";
+
+        case PrefixType::Synthetic:
+            return "synthetic";
+
+        case PrefixType::SystemPrompt:
+            return "system_prompt";
+
+        case PrefixType::ToolSchema:
+            return "tool_schema";
+
+        case PrefixType::FewShotExamples:
+            return "fewshot_examples";
+
+        case PrefixType::RagDocument:
+            return "rag_document";
+
+        case PrefixType::ConversationHistory:
+            return "conversation_history";
+
+        case PrefixType::CodeContext:
+            return "code_context";
+    }
+
+    throw std::runtime_error(
+        "unknown PrefixType"
+    );
+}
+
+PrefixType parse_prefix_type(const std::string& value) {
+    if (value == "system_prompt") {
+        return PrefixType::SystemPrompt;
+    }
+
+    if (value == "tool_schema") {
+        return PrefixType::ToolSchema;
+    }
+
+    if (value == "fewshot_examples") {
+        return PrefixType::FewShotExamples;
+    }
+
+    if (value == "rag_document") {
+        return PrefixType::RagDocument;
+    }
+
+    if (value == "conversation_history") {
+        return PrefixType::ConversationHistory;
+    }
+
+    if (value == "code_context") {
+        return PrefixType::CodeContext;
+    }
+
+    throw std::runtime_error(
+        "unknown semantic prefix type: "
+        + value
+    );
+}
+
 struct PrefixWorkloadItem {
     std::string prefix_name;
-    int prefix_len = 0;
+    PrefixType prefix_type = PrefixType::Synthetic;
+    std::string source_file;
 
+    int prefix_len = 0;
     std::vector<llama_token> prefix_tokens;
     std::string prefix_hash;
 };
@@ -69,6 +151,19 @@ struct PrefixWorkloadItem {
 struct QueryWorkloadItem {
     std::string query_name;
     std::vector<llama_token> query_tokens;
+
+    std::string source_file;
+};
+
+struct RequestWorkloadItem {
+    int prefix_index = -1;
+    int query_index = -1;
+};
+
+struct SemanticWorkload {
+    std::vector<PrefixWorkloadItem> prefixes;
+    std::vector<QueryWorkloadItem> queries;
+    std::vector<RequestWorkloadItem> requests;
 };
 
 // ============================================================
@@ -105,9 +200,15 @@ struct Config {
 
     // 0 表示根据 n_ctx 和 worker headroom 自动计算。
     int max_cache_tokens = 0;
-
-    // 给 KV slot 管理预留额外安全空间。
     int worker_safety_tokens = 128;
+
+    std::string semantic_prefix_manifest =
+    "prompts/semantic_cache/prefix_manifest.tsv";
+
+    std::string semantic_query_manifest =
+        "prompts/semantic_cache/query_manifest.tsv";
+    std::string semantic_request_trace =
+        "prompts/semantic_cache/request_trace.tsv";
     };
 
 void print_help(const char* prog) {
@@ -125,7 +226,7 @@ void print_help(const char* prog) {
         << "  --csv-out <path>        Append per-request benchmark result to CSV\n"
         << "  --case-name <name>      Case name written to CSV\n"
         << "  --repeat-id <int>       Repeat id written to CSV\n"
-        << "  --workload-mode <mode>   smoke or synthetic\n"
+        << "  --workload-mode <mode>   smoke, synthetic or semantic\n"
         << "  --num-prefixes <int>     Number of synthetic prefixes\n"
         << "  --prefix-min-len <int>   Minimum synthetic prefix length\n"
         << "  --prefix-max-len <int>   Maximum synthetic prefix length\n"
@@ -137,6 +238,9 @@ void print_help(const char* prog) {
         << "  --ubatch <int>            Physical micro-batch size\n"
         << "  --max-cache-tokens <int>  Maximum cached prefix tokens; 0 means auto\n"
         << "  --worker-safety-tokens <int> Extra worker KV safety margin\n"
+        << "  --semantic-prefix-manifest <path> Semantic prefix manifest TSV\n"
+        << "  --semantic-query-manifest <path>  Semantic query manifest TSV\n"
+        << "  --semantic-request-trace <path>   Semantic request trace TSV\n"
         << "  --help                    Show help\n";
 }
 
@@ -199,6 +303,12 @@ Config parse_args(int argc, char** argv) {
             cfg.max_cache_tokens = std::stoi(require_value(arg));
         } else if (arg == "--worker-safety-tokens") {
             cfg.worker_safety_tokens = std::stoi(require_value(arg));
+        } else if (arg == "--semantic-prefix-manifest") {
+            cfg.semantic_prefix_manifest = require_value(arg);
+        } else if (arg == "--semantic-query-manifest") {
+            cfg.semantic_query_manifest = require_value(arg);
+        } else if (arg == "--semantic-request-trace") {
+            cfg.semantic_request_trace = require_value(arg);
         } else if (arg == "--help" || arg == "-h") {
             print_help(argv[0]);
             std::exit(0);
@@ -217,56 +327,88 @@ Config parse_args(int argc, char** argv) {
         throw std::runtime_error("--n-predict must be positive");
     }
 
-    if (cfg.workload_mode != "smoke" && cfg.workload_mode != "synthetic") {
-        throw std::runtime_error("--workload-mode must be smoke or synthetic");
+    if (cfg.workload_mode != "smoke"
+        && cfg.workload_mode != "synthetic"
+        && cfg.workload_mode != "semantic"
+    ) {
+        throw std::runtime_error(
+            "--workload-mode must be "
+            "smoke, synthetic or semantic"
+        );
     }
 
-    if (cfg.num_prefixes <= 0) {
-        throw std::runtime_error("--num-prefixes must be positive");
+    if (cfg.workload_mode == "synthetic") {
+        if (cfg.num_prefixes <= 0) {
+            throw std::runtime_error("--num-prefixes must be positive");
+        }
+
+        if (cfg.prefix_min_len <= 0 || cfg.prefix_max_len <= 0) {
+            throw std::runtime_error("prefix lengths must be positive");
+        }
+
+        if (cfg.prefix_min_len > cfg.prefix_max_len) {
+            throw std::runtime_error("--prefix-min-len must be <= --prefix-max-len");
+        }
+
+        if (cfg.num_requests <= 0) {
+            throw std::runtime_error("--num-requests must be positive");
+        }
+
+        if (cfg.hot_prefix_count <= 0 || cfg.hot_prefix_count > cfg.num_prefixes) {
+            throw std::runtime_error("--hot-prefix-count must be in [1, num_prefixes]");
+        }
+
+        if (cfg.hot_prefix_ratio < 0.0 || cfg.hot_prefix_ratio > 1.0) {
+            throw std::runtime_error("--hot-prefix-ratio must be in [0, 1]");
+        }
     }
 
-    if (cfg.prefix_min_len <= 0 || cfg.prefix_max_len <= 0) {
-        throw std::runtime_error("prefix lengths must be positive");
-    }
+    if (cfg.workload_mode == "semantic") {
+        if (cfg.semantic_prefix_manifest.empty()) {
+            throw std::runtime_error(
+                "--semantic-prefix-manifest must not be empty"
+            );
+        }
 
-    if (cfg.prefix_min_len > cfg.prefix_max_len) {
-        throw std::runtime_error("--prefix-min-len must be <= --prefix-max-len");
-    }
+        if (cfg.semantic_query_manifest.empty()) {
+            throw std::runtime_error(
+                "--semantic-query-manifest must not be empty"
+            );
+        }
 
-    if (cfg.num_requests <= 0) {
-        throw std::runtime_error("--num-requests must be positive");
-    }
-
-    if (cfg.hot_prefix_count <= 0 || cfg.hot_prefix_count > cfg.num_prefixes) {
-        throw std::runtime_error("--hot-prefix-count must be in [1, num_prefixes]");
-    }
-
-    if (cfg.hot_prefix_ratio < 0.0 || cfg.hot_prefix_ratio > 1.0) {
-        throw std::runtime_error("--hot-prefix-ratio must be in [0, 1]");
+        if (cfg.semantic_request_trace.empty()) {
+            throw std::runtime_error(
+                "--semantic-request-trace must not be empty"
+            );
+        }
     }
 
     if (cfg.n_batch <= 0) {
         throw std::runtime_error("--batch must be positive");
     }
-
     if (cfg.n_ubatch <= 0) {
         throw std::runtime_error("--ubatch must be positive");
     }
-
     if (cfg.n_ubatch > cfg.n_batch) {
         throw std::runtime_error("--ubatch must be <= --batch");
     }
-
     if (cfg.n_batch > cfg.n_ctx) {
         throw std::runtime_error("--batch must be <= --ctx");
     }
-
     if (cfg.max_cache_tokens < 0) {
         throw std::runtime_error("--max-cache-tokens must be >= 0");
     }
-
     if (cfg.worker_safety_tokens < 0) {
         throw std::runtime_error("--worker-safety-tokens must be >= 0");
+    }
+    if (cfg.n_ctx <= 0) {
+        throw std::runtime_error("--ctx must be positive");
+    }
+    if (cfg.n_threads <= 0) {
+        throw std::runtime_error("--threads must be positive");
+    }
+    if (cfg.repeat_id < 0) {
+        throw std::runtime_error("--repeat-id must be non-negative");
     }
     return cfg;
 }
@@ -398,17 +540,282 @@ std::vector<llama_token> slice_prefix (
 
 PrefixWorkloadItem make_prefix_item(
     const std::string& name,
-    const std::vector<llama_token>& tokens
+    const std::vector<llama_token>& tokens,
+    PrefixType prefix_type,
+    const std::string& source_file = ""
 ) {
     PrefixWorkloadItem item;
+
     item.prefix_name = name;
-    item.prefix_len = static_cast<int>(tokens.size());
+    item.prefix_type = prefix_type;
+    item.source_file = source_file;
+    item.prefix_len =
+        static_cast<int>(tokens.size());
     item.prefix_tokens = tokens;
-    item.prefix_hash = hash_tokens(tokens);
+    item.prefix_hash =
+        hash_tokens(tokens);
+
     return item;
 }
 
+std::string trim_copy(const std::string& input) {
+    size_t begin = 0;
+
+    while (
+        begin < input.size()
+        && std::isspace(static_cast<unsigned char>(input[begin]))
+    ) {
+        ++begin;
+    }
+
+    size_t end = input.size();
+
+    while (
+        end > begin
+        && std::isspace(static_cast<unsigned char>(input[end - 1]))
+    ) {
+        --end;
+    }
+
+    return input.substr(
+        begin,
+        end - begin
+    );
+}
+
+struct ParsedTsvRow {
+    int line_number = 0;
+    std::vector<std::string> fields;
+};
+
+std::vector<ParsedTsvRow> read_tsv_rows(
+    const std::string& path,
+    size_t expected_fields
+) {
+    std::ifstream ifs(path);
+
+    if (!ifs) {
+        throw std::runtime_error(
+            "failed to open TSV file: "
+            + path
+        );
+    }
+
+    std::vector<ParsedTsvRow> rows;
+
+    std::string line;
+    int line_number = 0;
+
+    while (std::getline(ifs, line)) {
+        ++line_number;
+
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+
+        const std::string trimmed = trim_copy(line);
+
+        if (trimmed.empty() || trimmed.front() == '#') {
+            continue;
+        }
+
+        std::vector<std::string> fields;
+        std::istringstream iss(line);
+        std::string field;
+
+        while(std::getline(iss, field, '\t')) {
+            fields.push_back(trim_copy(field));
+        }
+
+        if (fields.size() != expected_fields) {
+            throw std::runtime_error(
+                "invalid TSV field count: file="
+                + path
+                + ", line="
+                + std::to_string(line_number)
+                + ", expected="
+                + std::to_string(expected_fields)
+                + ", actual="
+                + std::to_string(fields.size())
+            );
+        }
+
+        ParsedTsvRow row;
+        row.line_number = line_number;
+        row.fields = std::move(fields);
+
+        rows.push_back(std::move(row));
+    }
+
+    return rows;
+}
+
+// ============================================================
+// Workload Building
+// ============================================================
+
+SemanticWorkload load_semantic_workload(
+    const Config& cfg,
+    const llama_vocab* vocab
+) {
+    SemanticWorkload workload;
+
+    std::unordered_map<std::string, int> prefix_index_by_id;
+
+    std::unordered_map<std::string, int> query_index_by_id;
+
+    std::unordered_set<std::string> seen_prefix_hashes;
+
+    // --------------------------------------------------------
+    // Prefix manifest
+    // --------------------------------------------------------
+    const auto prefix_rows =
+        read_tsv_rows(cfg.semantic_prefix_manifest, 3);
+
+    for (const auto& row : prefix_rows) {
+
+        const std::string& prefix_id = row.fields[0];
+        const std::string& type_text = row.fields[1];
+        const std::string& source_file = row.fields[2];
+
+        if (
+            prefix_index_by_id.find(prefix_id)
+            != prefix_index_by_id.end()
+        ) {
+            throw std::runtime_error(
+                "duplicate semantic prefix id: "
+                + prefix_id
+            );
+        }
+
+        const std::string content = read_text_file(source_file);
+
+        PrefixWorkloadItem item;
+        item.prefix_name = prefix_id;
+        item.prefix_type = parse_prefix_type(type_text);
+        item.source_file = source_file;
+
+        item.prefix_tokens =
+            tokenize(
+                vocab,
+                content,
+                true
+            );
+
+        item.prefix_len = static_cast<int>(item.prefix_tokens.size());
+
+        item.prefix_hash = hash_tokens(item.prefix_tokens);
+
+        if (!seen_prefix_hashes.insert(item.prefix_hash).second) {
+            throw std::runtime_error(
+                "duplicate semantic prefix token hash: "
+                + item.prefix_hash
+            );
+        }
+
+        const int index = static_cast<int>(workload.prefixes.size());
+
+        prefix_index_by_id[prefix_id] = index;
+
+        workload.prefixes.push_back(std::move(item));
+    }
+
+    // --------------------------------------------------------
+    // Query manifest
+    // --------------------------------------------------------
+    const auto query_rows =
+        read_tsv_rows(cfg.semantic_query_manifest, 2);
+
+    for (const auto& row : query_rows) {
+
+        const std::string& query_id = row.fields[0];
+        const std::string& source_file = row.fields[1];
+
+        if (
+            query_index_by_id.find(query_id)
+            != query_index_by_id.end()
+        ) {
+            throw std::runtime_error(
+                "duplicate semantic query id: "
+                + query_id
+            );
+        }
+
+        QueryWorkloadItem item;
+        item.query_name = query_id;
+        item.source_file = source_file;
+
+        item.query_tokens =
+            tokenize(
+                vocab,
+                read_text_file(source_file),
+                false
+            );
+
+        const int index = static_cast<int>(workload.queries.size());
+
+        query_index_by_id[query_id] = index;
+
+        workload.queries.push_back(std::move(item));
+    }
+
+    // --------------------------------------------------------
+    // Request trace
+    // --------------------------------------------------------
+    const auto request_rows =
+        read_tsv_rows(cfg.semantic_request_trace, 2);
+
+    for (const auto& row : request_rows) {
+
+        const std::string& prefix_id = row.fields[0];
+        const std::string& query_id = row.fields[1];
+
+        const auto prefix_it = prefix_index_by_id.find(prefix_id);
+        if (prefix_it == prefix_index_by_id.end()) {
+            throw std::runtime_error(
+                "request trace references unknown prefix: "
+                + prefix_id
+            );
+        }
+
+        const auto query_it = query_index_by_id.find(query_id);
+        if (query_it == query_index_by_id.end()) {
+            throw std::runtime_error(
+                "request trace references unknown query: "
+                + query_id
+            );
+        }
+
+        RequestWorkloadItem request;
+        request.prefix_index = prefix_it->second;
+        request.query_index = query_it->second;
+
+        workload.requests.push_back(request);
+    }
+
+    if (workload.prefixes.empty()) {
+        throw std::runtime_error(
+            "semantic workload has no prefixes"
+        );
+    }
+
+    if (workload.queries.empty()) {
+        throw std::runtime_error(
+            "semantic workload has no queries"
+        );
+    }
+
+    if (workload.requests.empty()) {
+        throw std::runtime_error(
+            "semantic workload has no requests"
+        );
+    }
+
+    return workload;
+}
+
 std::vector<PrefixWorkloadItem> build_smoke_prefix_workload(
+    const Config& cfg,
     const std::vector<llama_token>& prefix_all
 ) {
     std::vector<PrefixWorkloadItem> prefixes;
@@ -423,7 +830,9 @@ std::vector<PrefixWorkloadItem> build_smoke_prefix_workload(
         prefixes.push_back(
             make_prefix_item(
                 spec.first,
-                slice_prefix(prefix_all, spec.second)
+                slice_prefix(prefix_all, spec.second),
+                PrefixType::Smoke,
+                cfg.prefix_file
             )
         );
     }
@@ -470,7 +879,12 @@ std::vector<PrefixWorkloadItem> build_synthetic_prefix_workload(
         name << "prefix_" << std::setw(2) << std::setfill('0') << i;
 
         prefixes.push_back(
-            make_prefix_item(name.str(), tokens)
+            make_prefix_item(
+                name.str(), 
+                tokens,
+                PrefixType::Synthetic,
+                cfg.prefix_file
+            )
         );
     }
 
@@ -482,7 +896,7 @@ std::vector<PrefixWorkloadItem> build_prefix_workload(
     const std::vector<llama_token>& prefix_all
 ) {
     if (cfg.workload_mode == "smoke") {
-        return build_smoke_prefix_workload(prefix_all);
+        return build_smoke_prefix_workload(cfg, prefix_all);
     }
 
     return build_synthetic_prefix_workload(cfg, prefix_all);
@@ -539,6 +953,23 @@ std::vector<int> build_request_sequence(
     return build_synthetic_request_sequence(cfg, num_prefixes);
 }
 
+std::vector<RequestWorkloadItem>
+wrap_prefix_sequence_as_requests(
+    const std::vector<int>& prefix_sequence
+) {
+    std::vector<RequestWorkloadItem> requests;
+    requests.reserve(prefix_sequence.size());
+
+    for (int prefix_index : prefix_sequence) {
+        RequestWorkloadItem request;
+        request.prefix_index = prefix_index;
+        request.query_index = 0;
+
+        requests.push_back(std::move(request));
+    }
+
+    return requests;
+}
 
 // ============================================================
 // llama.cpp Runtime Helpers
@@ -697,67 +1128,78 @@ DecodeResult decode_greedy(
 }
 
 // ============================================================
-// CacheBudgetPlan
+// Cache Budget Plan
 // ============================================================
 
 struct CacheBudgetPlan {
     int max_request_prefix_tokens = 0;
-
-    int worker_headroom_tokens = 0;
-
+    int worker_headroom_tokens = 0;    
     int auto_max_cache_tokens = 0;
-
     int effective_max_cache_tokens = 0;
 };
 
 CacheBudgetPlan make_cache_budget_plan(
     const Config& cfg,
     const std::vector<PrefixWorkloadItem>& prefixes,
-    const QueryWorkloadItem& query
+    const std::vector<QueryWorkloadItem>& queries
 ) {
     if (prefixes.empty()) {
         throw std::runtime_error(
-            "cannot build cache budget from empty prefix workload"
+            "cannot build cache budget from empty prefixes"
+        );
+    }
+
+    if (queries.empty()) {
+        throw std::runtime_error(
+            "cannot build cache budget from empty queries"
         );
     }
 
     CacheBudgetPlan plan;
 
+    int max_query_tokens = 0;
+
     for (const auto& prefix : prefixes) {
-        plan.max_request_prefix_tokens = std::max(
-            plan.max_request_prefix_tokens,
-            static_cast<int>(prefix.prefix_tokens.size())
-        );
+        plan.max_request_prefix_tokens =
+            std::max(
+                plan.max_request_prefix_tokens,
+                static_cast<int>(prefix.prefix_tokens.size())
+            );
+    }
+
+    for (const auto& query : queries) {
+        max_query_tokens =
+            std::max(
+                max_query_tokens,
+                static_cast<int>(query.query_tokens.size())
+            );
     }
 
     const int64_t headroom =
-        static_cast<int64_t>(plan.max_request_prefix_tokens)
-        + static_cast<int64_t>(query.query_tokens.size())
-        + static_cast<int64_t>(cfg.n_predict)
-        + static_cast<int64_t>(cfg.worker_safety_tokens);
+        static_cast<int64_t>(plan.max_request_prefix_tokens) + 
+        static_cast<int64_t>(max_query_tokens) +
+        static_cast<int64_t>(cfg.n_predict) + 
+        static_cast<int64_t>(cfg.worker_safety_tokens);
 
     if (headroom >= cfg.n_ctx) {
         throw std::runtime_error(
-            "worker headroom exceeds context capacity: "
-            "headroom=" + std::to_string(headroom) +
-            ", n_ctx=" + std::to_string(cfg.n_ctx)
+            "worker headroom exceeds context capacity"
         );
     }
 
-    plan.worker_headroom_tokens =
-        static_cast<int>(headroom);
+    plan.worker_headroom_tokens = static_cast<int>(headroom);
 
     plan.auto_max_cache_tokens =
         cfg.n_ctx - plan.worker_headroom_tokens;
 
     if (cfg.max_cache_tokens == 0) {
-        plan.effective_max_cache_tokens =
-            plan.auto_max_cache_tokens;
+        plan.effective_max_cache_tokens = plan.auto_max_cache_tokens;
     } else {
-        plan.effective_max_cache_tokens = std::min(
-            cfg.max_cache_tokens,
-            plan.auto_max_cache_tokens
-        );
+        plan.effective_max_cache_tokens =
+            std::min(
+                cfg.max_cache_tokens,
+                plan.auto_max_cache_tokens
+            );
     }
 
     if (plan.effective_max_cache_tokens <= 0) {
@@ -808,7 +1250,7 @@ void print_cache_budget_plan(
 }
 
 // ============================================================
-// ContextCapacityPlan
+// Context Capacity Plan & Validation
 // ============================================================
 
 struct ContextCapacityPlan {
@@ -826,25 +1268,74 @@ struct ContextCapacityPlan {
     int64_t estimated_min_cached_ctx = 0;
 };
 
+void validate_workload_batch_capacity(
+    const Config& cfg,
+    const std::vector<PrefixWorkloadItem>& prefixes,
+    const std::vector<QueryWorkloadItem>& queries
+) {
+    for (const auto& prefix : prefixes) {
+        const int prefix_tokens =
+            static_cast<int>(prefix.prefix_tokens.size());
+
+        if (prefix_tokens > cfg.n_batch) {
+            throw std::runtime_error(
+                "prefix exceeds n_batch: prefix="
+                + prefix.prefix_name
+                + ", prefix_tokens="
+                + std::to_string(prefix_tokens)
+                + ", n_batch="
+                + std::to_string(cfg.n_batch)
+                + ". Increase --batch or implement chunked prefill."
+            );
+        }
+    }
+
+    for (const auto& query : queries) {
+        const int query_tokens =
+            static_cast<int>(query.query_tokens.size());
+
+        if (query_tokens > cfg.n_batch) {
+            throw std::runtime_error(
+                "query exceeds n_batch: query="
+                + query.query_name
+                + ", query_tokens="
+                + std::to_string(query_tokens)
+                + ", n_batch="
+                + std::to_string(cfg.n_batch)
+                + ". Increase --batch or implement chunked prefill."
+            );
+        }
+    }
+}
+
 ContextCapacityPlan make_context_capacity_plan(
     const Config& cfg,
     const std::vector<PrefixWorkloadItem>& prefixes,
-    const QueryWorkloadItem& query
+    const std::vector<QueryWorkloadItem>& queries
 ) {
-    if (prefixes.empty()) {
-        throw std::runtime_error("prefix workload is empty");
+    if (prefixes.empty() || queries.empty()) {
+        throw std::runtime_error(
+            "cannot build context plan from empty workload"
+        );
     }
 
     ContextCapacityPlan plan;
 
     for (const auto& prefix : prefixes) {
-        plan.max_prefix_tokens = std::max(
-            plan.max_prefix_tokens,
-            static_cast<int>(prefix.prefix_tokens.size())
-        );
+        plan.max_prefix_tokens =
+            std::max(
+                plan.max_prefix_tokens,
+                static_cast<int>(prefix.prefix_tokens.size())
+            );
     }
 
-    plan.query_tokens = static_cast<int>(query.query_tokens.size());
+    for (const auto& query : queries) {
+        plan.query_tokens =
+            std::max(
+                plan.query_tokens,
+                static_cast<int>(query.query_tokens.size())
+            );
+    }
 
     plan.n_predict = cfg.n_predict;
 
@@ -858,11 +1349,12 @@ ContextCapacityPlan make_context_capacity_plan(
         + plan.n_predict
         + plan.safety_tokens;
 
-    plan.cached_n_seq_max = static_cast<uint32_t>(cfg.max_cache_entries + 1);
+    plan.cached_n_seq_max =
+        static_cast<uint32_t>(cfg.max_cache_entries + 1);
 
     plan.estimated_min_cached_ctx =
-        static_cast<int64_t>(plan.required_worker_seq_tokens)* 
-        static_cast<int64_t>(plan.cached_n_seq_max);
+        static_cast<int64_t>(plan.required_worker_seq_tokens)
+        * static_cast<int64_t>(plan.cached_n_seq_max);
 
     return plan;
 }
@@ -1399,7 +1891,6 @@ struct CachedRequestResult {
     std::string prefix_name;
     std::string prefix_hash;
 
-    // 暂时保留，兼容现有 CSV。
     std::string evicted_hash;
     llama_seq_id evicted_seq_id = -1;
 
@@ -1571,11 +2062,15 @@ CachedRequestResult run_cached_request(
                 -1
             );
 
-        result.worker_remove_ms =
-            remove_timer.elapsed_ms();
+        result.worker_remove_ms = remove_timer.elapsed_ms();
 
-        result.peak_cached_tokens =
-            manager.peak_cached_tokens();
+        if (!result.worker_remove_ok) {
+            throw std::runtime_error(
+                "failed to remove worker sequence after uncached fallback"
+            );
+        }
+
+        result.peak_cached_tokens = manager.peak_cached_tokens();
 
         return result;
     }
@@ -1746,8 +2241,13 @@ CachedRequestResult run_cached_request(
             -1
         );
 
-    result.worker_remove_ms =
-        remove_timer.elapsed_ms();
+    result.worker_remove_ms = remove_timer.elapsed_ms();
+
+    if (!result.worker_remove_ok) {
+        throw std::runtime_error(
+            "failed to remove worker sequence after cached request"
+        );
+    }
 
     result.cache_pos_max_after_worker_remove =
         llama_memory_seq_pos_max(
@@ -1755,8 +2255,22 @@ CachedRequestResult run_cached_request(
             result.cache_seq_id
         );
 
-    result.peak_cached_tokens =
-        manager.peak_cached_tokens();
+    if (
+        result.cache_pos_max_after_worker_remove
+        != result.cache_pos_max
+    ) {
+        throw std::runtime_error(
+            "cache sequence was modified after worker cleanup: "
+            "before="
+            + std::to_string(result.cache_pos_max)
+            + ", after="
+            + std::to_string(
+                result.cache_pos_max_after_worker_remove
+            )
+        );
+    }
+
+    result.peak_cached_tokens = manager.peak_cached_tokens();
 
     return result;
 }
@@ -1826,67 +2340,106 @@ void print_token_mismatch(
 
 void print_workload_summary(
     const Config& cfg,
+    double model_load_ms,
     const std::vector<PrefixWorkloadItem>& prefixes,
-    const QueryWorkloadItem& query,
-    const std::vector<int>& request_sequence
+    const std::vector<QueryWorkloadItem>& queries,
+    const std::vector<RequestWorkloadItem>& requests
 ) {
-    std::cout << "============================================================\n";
-    std::cout << " PrefixCacheManager Real KV Workload\n";
-    std::cout << "============================================================\n";
-    std::cout << "model_path        = " << cfg.model_path << "\n";
-    std::cout << "prefix_file       = " << cfg.prefix_file << "\n";
-    std::cout << "query_file        = " << cfg.query_file << "\n";
-    std::cout << "ctx               = " << cfg.n_ctx << "\n";
-    std::cout << "ngl               = " << cfg.n_gpu_layers << "\n";
-    std::cout << "threads           = " << cfg.n_threads << "\n";
-    std::cout << "max_cache_entries = " << cfg.max_cache_entries << "\n";
-    std::cout << "n_predict         = " << cfg.n_predict << "\n";
-    std::cout << "workload_mode     = " << cfg.workload_mode << "\n";
-    std::cout << "num_prefixes      = " << cfg.num_prefixes << "\n";
-    std::cout << "num_requests      = " << cfg.num_requests << "\n";
-    std::cout << "hot_prefix_count  = " << cfg.hot_prefix_count << "\n";
-    std::cout << "hot_prefix_ratio  = " << cfg.hot_prefix_ratio << "\n";
-    std::cout << "------------------------------------------------------------\n";
+    std::cout
+        << "============================================================\n"
+        << " PrefixCacheManager Workload Summary\n"
+        << "============================================================\n"
+        << "model_path          = " << cfg.model_path << "\n"
+        << "model_load_ms       = " << model_load_ms << "\n"
+        << "workload_mode       = " << cfg.workload_mode << "\n"
+        << "prefixes            = " << prefixes.size() << "\n"
+        << "queries             = " << queries.size() << "\n"
+        << "requests            = " << requests.size() << "\n"
+        << "ctx                 = " << cfg.n_ctx << "\n"
+        << "batch               = " << cfg.n_batch << "\n"
+        << "ubatch              = " << cfg.n_ubatch << "\n"
+        << "max_cache_entries   = " << cfg.max_cache_entries << "\n"
+        << "max_cache_tokens    = " << cfg.max_cache_tokens << "\n"
+        << "n_predict           = " << cfg.n_predict << "\n"
+        << "------------------------------------------------------------\n";
 
     std::cout << "[prefixes]\n";
-    for (const auto& p : prefixes) {
+
+    for (size_t i = 0; i < prefixes.size(); ++i) {
+        const auto& prefix = prefixes[i];
+
         std::cout
-            << "name=" << p.prefix_name
-            << " len=" << p.prefix_len
-            << " tokens=" << p.prefix_tokens.size()
-            << " hash=" << p.prefix_hash
-            << "\n";
+            << "index=" << i
+            << " id=" << prefix.prefix_name
+            << " type=" << prefix_type_to_string(prefix.prefix_type)
+            << " tokens=" << prefix.prefix_tokens.size()
+            << " hash=" << prefix.prefix_hash;
+
+        if (!prefix.source_file.empty()) {
+            std::cout << " source=" << prefix.source_file;
+        }
+
+        std::cout << "\n";
     }
 
     std::cout << "------------------------------------------------------------\n";
-    std::cout << "[query]\n";
-    std::cout << "name=" << query.query_name
-              << " tokens=" << query.query_tokens.size()
-              << "\n";
+    std::cout << "[queries]\n";
+
+    for (size_t i = 0; i < queries.size(); ++i) {
+        const auto& query = queries[i];
+
+        std::cout
+            << "index=" << i
+            << " id=" << query.query_name
+            << " tokens=" << query.query_tokens.size();
+
+        if (!query.source_file.empty()) {
+            std::cout << " source=" << query.source_file;
+        }
+
+        std::cout << "\n";
+    }
 
     std::cout << "------------------------------------------------------------\n";
-    std::cout << "[planned request sequence]\n";
+    std::cout << "[request preview]\n";
 
-    const size_t preview_count = std::min<size_t>(request_sequence.size(), 30);
+    const size_t preview_count =
+        std::min<size_t>(requests.size(), 30);
 
     for (size_t i = 0; i < preview_count; ++i) {
-        const int prefix_index = request_sequence[i];
+        const auto& request = requests[i];
+
+        const auto& prefix = prefixes.at(
+            static_cast<size_t>(request.prefix_index)
+        );
+
+        const auto& query = queries.at(
+            static_cast<size_t>(request.query_index)
+        );
+
         std::cout
-            << (i + 1) << ". "
-            << prefixes.at(static_cast<size_t>(prefix_index)).prefix_name
+            << (i + 1)
+            << ". " << prefix.prefix_name
+            << " [" << prefix_type_to_string(prefix.prefix_type) << "]"
             << " + " << query.query_name
             << "\n";
     }
 
-    if (request_sequence.size() > preview_count) {
-        std::cout << "... total_requests=" << request_sequence.size() << "\n";
+    if (requests.size() > preview_count) {
+        std::cout
+            << "... total_requests="
+            << requests.size()
+            << "\n";
     }
-    std::cout << "============================================================\n";
+
+    std::cout
+        << "============================================================\n";
 }
 
 void print_request_result(
     int step,
     const PrefixWorkloadItem& prefix,
+    const QueryWorkloadItem& query,
     const RunResult& baseline,
     const CachedRequestResult& cached,
     bool match
@@ -1894,17 +2447,31 @@ void print_request_result(
     std::cout << "------------------------------------------------------------\n";
     std::cout << "[request] step=" << step
               << " prefix=" << prefix.prefix_name
-              << " prefix_len=" << prefix.prefix_tokens.size()
+              << " prefix_type="
+              << prefix_type_to_string(prefix.prefix_type)
+              << " prefix_len="
+              << prefix.prefix_tokens.size()
+              << " query=" << query.query_name
+              << " query_tokens="
+              << query.query_tokens.size()
               << "\n";
 
     std::cout << "[cache]   "
               << (cached.hit ? "HIT" : "MISS")
-              << " cache_seq_id=" << cached.cache_seq_id
-              << " worker_seq_id=" << cached.worker_seq_id;
+              << " admitted=" << (cached.admitted ? 1 : 0)
+              << " fallback="
+              << (cached.fallback_to_uncached ? 1 : 0)
+              << " cache_seq_id="
+              << cached.cache_seq_id
+              << " worker_seq_id="
+              << cached.worker_seq_id
+              << " evicted_count="
+              << cached.evicted_count;
+              
 
     if (cached.evicted) {
         std::cout << " evicted_hash=" << cached.evicted_hash
-                  << " evicted_seq_id=" << cached.evicted_seq_id;
+                  << " first_evicted_seq_id=" << cached.evicted_seq_id;
     }
 
     std::cout << "\n";
@@ -2069,8 +2636,12 @@ void append_csv_request(
             << "worker_headroom_tokens,"
 
             << "prefix_name,"
+            << "prefix_type,"
+            << "prefix_source,"
             << "prefix_len,"
             << "query_tokens,"
+            << "query_name,"
+            << "query_source,"
             << "n_predict,"
 
             << "hit,"
@@ -2133,8 +2704,12 @@ void append_csv_request(
         << budget_plan.worker_headroom_tokens << ","
 
         << csv_escape(prefix.prefix_name) << ","
+        << csv_escape(prefix_type_to_string(prefix.prefix_type)) << ","
+        << csv_escape(prefix.source_file) << ","
         << prefix.prefix_tokens.size() << ","
         << query.query_tokens.size() << ","
+        << csv_escape(query.query_name) << ","
+        << csv_escape(query.source_file) << ","
         << cfg.n_predict << ","
 
         << (cached.hit ? 1 : 0) << ","
@@ -2232,43 +2807,72 @@ int main(int argc, char** argv) {
 
         const llama_vocab* vocab = llama_model_get_vocab(model);
 
-        const std::string prefix_text = read_text_file(cfg.prefix_file);
-        const std::string query_text = read_text_file(cfg.query_file);
+        std::vector<PrefixWorkloadItem> prefixes;
+        std::vector<QueryWorkloadItem> queries;
+        std::vector<RequestWorkloadItem> requests;
 
-        const std::vector<llama_token> prefix_all =
-            tokenize(vocab, prefix_text, true);
+        if (cfg.workload_mode == "semantic") {
+            SemanticWorkload semantic = load_semantic_workload(cfg, vocab);
 
-        QueryWorkloadItem query;
-        query.query_name = "query_1";
-        query.query_tokens = tokenize(vocab, query_text, false);
+            prefixes = std::move(semantic.prefixes);
+            queries = std::move(semantic.queries);
+            requests = std::move(semantic.requests);
+            
+        } else {
+            const std::string prefix_text = read_text_file(cfg.prefix_file);
 
-        const std::vector<PrefixWorkloadItem> prefixes =
-            build_prefix_workload(cfg, prefix_all);
+            const std::string query_text = read_text_file(cfg.query_file);
 
-        const std::vector<int> request_sequence =
-            build_request_sequence(cfg, static_cast<int>(prefixes.size()));
+            const std::vector<llama_token> prefix_all =
+                    tokenize(
+                        vocab,
+                        prefix_text,
+                        true
+                    );
 
-        for (const auto& p : prefixes) {
-            const int full_tokens =
-                static_cast<int>(p.prefix_tokens.size() + query.query_tokens.size());
+            QueryWorkloadItem query;
+            query.query_name = "query_1";
+            query.source_file = cfg.query_file;
 
-            if (full_tokens + cfg.n_predict > cfg.n_ctx) {
-                throw std::runtime_error(
-                    "ctx too small for prefix: " + p.prefix_name
+            query.query_tokens =
+                tokenize(
+                    vocab,
+                    query_text,
+                    false
                 );
-            }
+
+            queries.push_back(std::move(query));
+
+            prefixes = build_prefix_workload(cfg, prefix_all);
+
+            const std::vector<int> prefix_sequence =
+                    build_request_sequence(
+                        cfg,
+                        static_cast<int>(prefixes.size())
+                    );
+
+            requests = wrap_prefix_sequence_as_requests(prefix_sequence);
         }
 
-        std::cout << "[info] model_load_ms = " << model_load_ms << "\n";
-        std::cout << "[info] prefix_all_tokens = " << prefix_all.size() << "\n";
+        print_workload_summary(
+            cfg,
+            model_load_ms,
+            prefixes,
+            queries,
+            requests
+        );
 
-        print_workload_summary(cfg, prefixes, query, request_sequence);
+        validate_workload_batch_capacity(
+            cfg,
+            prefixes,
+            queries
+        );
 
         const CacheBudgetPlan budget_plan =
             make_cache_budget_plan(
                 cfg,
                 prefixes,
-                query
+                queries
             );
 
         print_cache_budget_plan(cfg, budget_plan);
@@ -2277,7 +2881,7 @@ int main(int argc, char** argv) {
             make_context_capacity_plan(
                 cfg,
                 prefixes,
-                query
+                queries
             );
         
         const uint32_t cached_n_seq_max = 
@@ -2304,37 +2908,45 @@ int main(int argc, char** argv) {
 
         bool all_match = true;
 
-        for (size_t i = 0; i < request_sequence.size(); ++i) {
-            const int prefix_index = request_sequence[i];
-            const PrefixWorkloadItem& prefix = prefixes.at(static_cast<size_t>(prefix_index));
+        for (size_t i = 0; i < requests.size(); ++i) {
+            const RequestWorkloadItem& request = requests[i];
 
-            RunResult baseline = run_split_seq_baseline(
-                model,
-                vocab,
-                cfg,
-                prefix.prefix_tokens,
-                query.query_tokens
-            );
+            const PrefixWorkloadItem& prefix =
+                prefixes.at(static_cast<size_t>(request.prefix_index));
 
-            CachedRequestResult cached = run_cached_request(
-                cached_ctx,
-                vocab,
-                cfg,
-                manager,
-                prefix,
-                query
-            );
+            const QueryWorkloadItem& query =
+                queries.at(static_cast<size_t>(request.query_index));
+
+            RunResult baseline =
+                run_split_seq_baseline(
+                    model,
+                    vocab,
+                    cfg,
+                    prefix.prefix_tokens,
+                    query.query_tokens
+                );
+
+            CachedRequestResult cached =
+                run_cached_request(
+                    cached_ctx,
+                    vocab,
+                    cfg,
+                    manager,
+                    prefix,
+                    query
+                );
 
             const bool match = tokens_equal(
-                baseline.decode.generated_tokens,
-                cached.decode.generated_tokens
-            );
+                    baseline.decode.generated_tokens,
+                    cached.decode.generated_tokens
+                );
 
             all_match = all_match && match;
 
             print_request_result(
                 static_cast<int>(i + 1),
                 prefix,
+                query,
                 baseline,
                 cached,
                 match

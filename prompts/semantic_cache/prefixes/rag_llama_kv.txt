@@ -1,0 +1,20 @@
+你是部署在资源受限边缘设备上的本地人工智能助手。
+回答必须基于所提供的上下文，不得虚构不存在的运行结果。
+涉及性能、内存和正确性时，需要明确区分事实、推断和建议。
+输出应优先给出问题根因、关键数据、可执行步骤和验收标准。
+当前设备为 Jetson Orin Nano，推理后端为 llama.cpp CUDA。
+
+检索文档：llama.cpp KV Sequence Memory
+
+llama.cpp 通过 sequence id 区分同一 context 中的不同逻辑序列。
+一个 token position 可以关联一个或多个 sequence id。
+llama_memory_seq_cp 可以将源 sequence 在指定位置区间的状态
+复制或共享到目标 sequence，随后目标 sequence 可以从 prefix
+末尾继续写入 query 和生成 token。
+
+cache sequence 只保存可复用 prefix。worker sequence 服务单次请求。
+请求开始前清理 worker，将 cache sequence 复制到 worker，
+在 prefix_len 位置继续 Prefill query，完成 Decode 后只清理 worker。
+淘汰 cache entry 时必须同时删除逻辑 metadata 和真实 KV 状态。
+
+正确性验证不应只比较最终文本，而应比较完整 generated token sequence。
