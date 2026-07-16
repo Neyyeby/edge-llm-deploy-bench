@@ -78,6 +78,13 @@ link_llama_cpp(kv_sequence_cache_bench)
 # ------------------------------------------------------------
 add_executable(prefix_cache_manager_bench
     prefix_cache_manager_bench/main.cpp
+    prefix_cache_manager_bench/common/config.cpp
+    prefix_cache_manager_bench/benchmark/metrics.cpp
+)
+
+target_include_directories(prefix_cache_manager_bench PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/common
+    ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/benchmark
 )
 
 link_llama_cpp(prefix_cache_manager_bench)

@@ -1,0 +1,93 @@
+# Prefix Cache Benchmark 重构基线
+
+## Git 与构建
+
+- 基线分支：`feature/materialized-prefix-node`
+- 诊断检查点：`55155e0925d4e3dd642e837c0aaadc5db994a638` (`wip: isolate partial KV prefill shape behavior`)
+- 重构分支：`refactor/prefix-cache-bench-modularization`，直接从上述检查点创建。
+- 重构前仅有未跟踪诊断输出 `diagnostics/llama_cpp_seq_share_probe/outputs/canonical_node_80/`；未纳入提交。
+
+重构前和重构后均执行：
+
+```bash
+cmake -S cpp -B build_runtime
+cmake --build build_runtime --target prefix_cache_manager_bench -j2
+./build_runtime/prefix_cache_manager_bench --help
+```
+
+构建均成功。沙箱中 CUDA 初始化报告不可用，llama.cpp 自动回退 CPU；离散行为比较使用同一环境和命令。
+
+## Exact Cache Smoke
+
+```bash
+./build_runtime/prefix_cache_manager_bench \
+  --model /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf \
+  --ctx 4096 --batch 1024 --ubatch 512 --ngl 99 --threads 4 \
+  --max-cache-entries 2 --max-cache-tokens 2048 \
+  --worker-safety-tokens 128 --n-predict 4 \
+  --workload-mode smoke \
+  --csv-out /tmp/prefix_cache_exact_before.csv \
+  --case-name refactor_exact_baseline --repeat-id 0
+```
+
+- CSV/log：`/tmp/prefix_cache_exact_before.csv`（重构前）、`/tmp/prefix_cache_exact_after.csv` 和 `/tmp/prefix_cache_exact_after.log`（重构后）。
+- 请求数/CSV 数据行：6/6。
+- 请求顺序：`prefix_A, prefix_B, prefix_A, prefix_C, prefix_B, prefix_A`。
+- lookup：`miss, partial_hit, full_hit, partial_hit, full_hit, full_hit`。
+- eviction count per request：`0,0,0,1,0,0`；总计 1。
+- prompt/query token 数、matched/unmatched token 数及生成 token 数在前后 CSV 中一致；每条 baseline/cached 均生成 4 token。
+- 每请求 match 均为 1；`all_match=true`。
+
+## Partial KV Smoke
+
+```bash
+./build_runtime/prefix_cache_manager_bench \
+  --model /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf \
+  --ctx 4096 --batch 1024 --ubatch 512 --ngl 99 --threads 4 \
+  --max-cache-entries 2 --max-cache-tokens 2048 \
+  --worker-safety-tokens 128 --n-predict 4 \
+  --workload-mode semantic \
+  --semantic-prefix-manifest prompts/semantic_cache/prefix_manifest.tsv \
+  --semantic-query-manifest prompts/semantic_cache/query_manifest.tsv \
+  --semantic-request-trace prompts/semantic_cache/request_trace_partial_kv_smoke.tsv \
+  --csv-out /tmp/prefix_cache_partial_before.csv \
+  --case-name refactor_partial_baseline --repeat-id 0
+```
+
+- CSV/log：`/tmp/prefix_cache_partial_before.csv`、`/tmp/prefix_cache_partial_before.log`、`/tmp/prefix_cache_partial_after.csv`、`/tmp/prefix_cache_partial_after.log`。
+- 退出码：2（预期已知 mismatch）。
+- 请求数/CSV 数据行：6/6。
+- 请求顺序：`system_general/query_summary, tool_device_ops/query_tool_plan, tool_device_ops/query_debug, rag_llama_kv/query_rag, rag_llama_kv/query_summary, system_general/query_debug`。
+- lookup：`miss, partial_hit, full_hit, partial_hit, full_hit, partial_hit`。
+- eviction count per request：`0,0,0,1,0,1`；总计 2。
+- match：`1,0,0,1,1,1`；`all_match=false`。
+- 代表性 mismatch token ID 前后保持：step 2 首 token `baseline=18493, cached=16`；step 3 首 token `baseline=86119, cached=16`。
+
+## CSV/CLI 冻结结果
+
+CSV header（重构前后逐字节一致）：
+
+```text
+case_name,repeat_id,step,workload_mode,workload_seed,n_ctx,n_batch,n_ubatch,max_cache_entries,requested_max_cache_tokens,effective_max_cache_tokens,worker_headroom_tokens,prefix_name,prefix_type,prefix_source,prefix_len,query_tokens,query_name,query_source,n_predict,hit,miss,any_reuse,full_hit,partial_hit,complete_miss,lookup_match_type,applied_match_type,partial_reuse_applied,partial_promoted,admitted,admission_rejected,fallback_to_uncached,evicted,evicted_count,evicted_tokens,evicted_hash,first_evicted_seq_id,cache_seq_id,worker_seq_id,source_cache_seq_id,target_cache_seq_id,matched_prefix_tokens,unmatched_prefix_tokens,prefix_reuse_ratio,prefix_build_ms,fallback_prefix_eval_ms,partial_source_copy_ms,unmatched_prefix_eval_ms,seq_copy_ms,query_eval_ms,effective_prefill_ms,request_prefill_ms,worker_remove_ms,baseline_prompt_eval_ms,baseline_ttft_ms,baseline_tpot_ms,cached_ttft_ms,cached_tpot_ms,ttft_speedup,effective_prefill_speedup,request_prefill_speedup,cached_tokens_before,cached_tokens_after,peak_cached_tokens,cache_budget_utilization,worker_remove_ok,worker_pos_max_after_copy,cache_pos_max_after_worker_remove,match,common_prefix_tokens,baseline_generated_tokens,cached_generated_tokens
+```
+
+`--help` 的 Usage、参数名称、顺序和说明保持不变。CSV header 使用 `cmp`，其余离散 CSV 列使用 `diff` 比较；差异仅允许且仅观察到计时字段的设备噪声。
+
+## 独立 Probe
+
+为避免覆盖已跟踪诊断日志，使用脚本已有环境接口将日志定向到 `/tmp`，并复用仓库中现有诊断 build 做增量构建：
+
+```bash
+BUILD_DIR=/home/seeed/workspaces/edge-llm-deploy-bench/diagnostics/llama_cpp_seq_share_probe/build \
+LOG_FILE=/tmp/llama_cpp_seq_share_probe_after.log \
+bash diagnostics/llama_cpp_seq_share_probe/run.sh
+bash diagnostics/llama_cpp_seq_share_probe/extract_summary.sh \
+  /tmp/llama_cpp_seq_share_probe_after.log
+```
+
+Probe 原始退出码为 2（诊断脚本按设计归一为 0），结果继续复现 `source_prefix_batch_shape_changes_shared_kv_output`。要求的检查均成立：
+
+```text
+R1_vs_R2A_tokens_match  = true
+R2_vs_R3_tokens_match   = true
+```
