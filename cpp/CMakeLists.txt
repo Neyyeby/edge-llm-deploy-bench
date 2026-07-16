@@ -86,6 +86,8 @@ add_executable(prefix_cache_manager_bench
     prefix_cache_manager_bench/benchmark/workload_loader.cpp
     prefix_cache_manager_bench/benchmark/capacity_planner.cpp
     prefix_cache_manager_bench/benchmark/workload_runner.cpp
+    prefix_cache_manager_bench/cache/block_prefix_index.cpp
+    prefix_cache_manager_bench/benchmark/canonical_prefill_plan.cpp
 )
 
 target_include_directories(prefix_cache_manager_bench PRIVATE
@@ -96,3 +98,19 @@ target_include_directories(prefix_cache_manager_bench PRIVATE
 )
 
 link_llama_cpp(prefix_cache_manager_bench)
+
+# ------------------------------------------------------------
+# Deterministic Block Prefix Components Test (no model/runtime)
+# ------------------------------------------------------------
+add_executable(block_prefix_components_test
+    prefix_cache_manager_bench/tests/block_prefix_components_test.cpp
+    prefix_cache_manager_bench/cache/block_prefix_index.cpp
+    prefix_cache_manager_bench/benchmark/canonical_prefill_plan.cpp
+)
+
+target_include_directories(block_prefix_components_test PRIVATE
+    ${LLAMA_CPP_INCLUDE_DIR}
+    ${LLAMA_CPP_GGML_INCLUDE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/cache
+    ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/benchmark
+)
