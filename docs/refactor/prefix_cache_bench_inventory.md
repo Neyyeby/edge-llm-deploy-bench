@@ -74,4 +74,17 @@
 
 当前 Cache 调用链保持为：main 调用 lookup → Manager 依据 entry/token budget 和 source protection 规划并提交 eviction → reservation 分配原 sequence ID → main 通过 Runtime Adapter 清理/复制 KV 并构建 prefix → 成功时 `update_after_build` commit/promotion，异常时 main 清理目标 sequence 后调用 `rollback_insert`。Cache 只持有元数据与策略，不创建或销毁 Backend、Model、Context，也不绕过 Runtime Adapter 调用 llama.cpp。
 
-仍保留在 main 的职责：manifest/trace 和 synthetic workload 加载、capacity plan、Baseline/Cached 请求调度、实际 KV copy/build/query/decode 的调用顺序、正确性比较、Metrics/CSV 组织及主请求循环。
+第三批结束时仍保留在 main 的上述 workload、capacity 和请求编排职责，已在第四批分别移入最终 benchmark 模块。
+
+## 第四批最终模块结构
+
+- `common/`：Config 和跨模块纯数据类型。
+- `runtime/`：llama.cpp 生命周期、Context、tokenize/batch/KV API 和 greedy sampler。
+- `cache/`：PrefixCacheManager、LCP/LRU、budget、admission、eviction、promotion/rollback 元数据策略。
+- `benchmark/workload_loader.*`：文件/TSV、manifest/trace 校验、smoke/synthetic/semantic workload 构建；tokenizer 由入口以回调注入，Loader 不依赖 Runtime 或持有 Model。
+- `benchmark/capacity_planner.*`：原 worker/cache token 公式、batch 校验、capacity plan 和原格式报告。
+- `benchmark/workload_runner.*`：Baseline/Cached、Miss/Partial/Full、KV build/query/decode、正确性、CSV 和最终 summary 编排。
+- `benchmark/metrics.*`：Timer、请求/CSV/Summary 输出。
+- `main.cpp`：Config、Runtime、Workload、Capacity Plan、Cache 和 Runner 的对象组装及状态码出口。
+
+最终调用链为：`main → Config → WorkloadLoader → CapacityPlanner → Runtime → PrefixCacheManager → WorkloadRunner → Metrics`。Runner 只通过 PrefixCacheManager 获取策略决策，并只通过 Runtime Adapter 执行 llama.cpp 操作；Metrics 不依赖 Runner，Loader/Planner 不依赖 Cache。

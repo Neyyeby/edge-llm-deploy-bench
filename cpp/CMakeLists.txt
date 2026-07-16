@@ -83,6 +83,9 @@ add_executable(prefix_cache_manager_bench
     prefix_cache_manager_bench/runtime/llama_runtime_adapter.cpp
     prefix_cache_manager_bench/runtime/sampler.cpp
     prefix_cache_manager_bench/cache/prefix_cache_manager.cpp
+    prefix_cache_manager_bench/benchmark/workload_loader.cpp
+    prefix_cache_manager_bench/benchmark/capacity_planner.cpp
+    prefix_cache_manager_bench/benchmark/workload_runner.cpp
 )
 
 target_include_directories(prefix_cache_manager_bench PRIVATE

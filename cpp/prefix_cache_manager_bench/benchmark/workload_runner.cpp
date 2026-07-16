@@ -1,0 +1,848 @@
+#include "workload_runner.h"
+
+#include "capacity_planner.h"
+#include "metrics.h"
+#include "sampler.h"
+
+#include <algorithm>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+std::vector<llama_token> slice_token_suffix(
+    const std::vector<llama_token>& tokens,
+    int begin
+) {
+    if (begin < 0 || begin > static_cast<int>(tokens.size())) {
+        throw std::runtime_error("invalid token suffix begin");
+    }
+    return std::vector<llama_token>(tokens.begin() + begin, tokens.end());
+}
+
+DecodeResult decode_greedy(
+    llama_context* ctx,
+    const llama_vocab* vocab,
+    int start_pos,
+    int n_predict,
+    double prefix_to_logits_ms,
+    llama_seq_id seq_id
+) {
+    DecodeResult result;
+
+    GreedySampler sampler;
+
+    Timer total_decode_timer;
+
+    for (int i = 0; i < n_predict; ++i) {
+        Timer sample_timer;
+        llama_token token = sampler.sample(ctx, -1);
+        const double sample_ms = sample_timer.elapsed_ms();
+
+        if (i == 0) {
+            result.first_sample_ms = sample_ms;
+            result.ttft_ms = prefix_to_logits_ms + sample_ms;
+        }
+
+        sampler.accept(token);
+
+        if (is_eog_token(vocab, token)) {
+            break;
+        }
+
+        result.generated_tokens.push_back(token);
+        result.text += token_to_piece(vocab, token);
+
+        if (i + 1 < n_predict) {
+            std::vector<llama_token> one = {token};
+
+            eval_tokens(
+                ctx,
+                one,
+                start_pos + i,
+                seq_id,
+                true
+            );
+        }
+    }
+
+    result.total_decode_ms = total_decode_timer.elapsed_ms();
+
+    if (result.generated_tokens.size() > 1) {
+        result.tpot_ms =
+            (result.total_decode_ms - result.first_sample_ms) /
+            static_cast<double>(result.generated_tokens.size() - 1);
+    } else {
+        result.tpot_ms = 0.0;
+    }
+
+    return result;
+}
+
+// ============================================================
+// Cache Budget Plan
+// ============================================================
+
+RunResult run_split_seq_baseline(
+    const LlamaRuntimeAdapter& runtime,
+    const Config& cfg,
+    const std::vector<llama_token>& prefix_tokens,
+    const std::vector<llama_token>& query_tokens
+) {
+    constexpr llama_seq_id kBaselineSeqid = 0;
+    LlamaContextHandle context = runtime.create_context(
+        cfg,
+        1,
+        false
+    );
+    llama_context* ctx = context.get();
+    const llama_vocab* vocab = runtime.vocab();
+
+    const uint32_t actual_n_ctx_seq = context_sequence_size(ctx);
+
+    const int required_tokens =
+        static_cast<int>(
+            prefix_tokens.size()
+            + query_tokens.size()
+            + cfg.n_predict
+        );
+
+    if (static_cast<int>(actual_n_ctx_seq) < required_tokens) {
+        throw std::runtime_error(
+            "baseline context is too small: "
+            "actual_n_ctx_seq=" +
+            std::to_string(actual_n_ctx_seq) +
+            ", required=" +
+            std::to_string(required_tokens)
+        );
+    }
+
+    RunResult result;
+    EvalStats prefix_eval = eval_tokens(
+        ctx,
+        prefix_tokens,
+        0,
+        kBaselineSeqid,
+        false
+    );
+
+    EvalStats query_eval = eval_tokens(
+        ctx,
+        query_tokens,
+        static_cast<int>(prefix_tokens.size()),
+        kBaselineSeqid,
+        true
+    );
+
+    result.prompt_eval.eval_ms = prefix_eval.eval_ms + query_eval.eval_ms;
+    result.prompt_eval.n_tokens = static_cast<int>(prefix_tokens.size() + query_tokens.size());
+
+    result.decode = decode_greedy(
+        ctx,
+        vocab,
+        static_cast<int>(prefix_tokens.size() + query_tokens.size()),
+        cfg.n_predict,
+        result.prompt_eval.eval_ms,
+        kBaselineSeqid
+    );
+
+    result.output_text = result.decode.text;
+
+    return result;
+}
+
+// ============================================================
+// Copy Prefix Range And Validate
+// ============================================================
+
+void validate_source_prefix_range(
+    llama_memory_t mem,
+    llama_seq_id source_seq_id,
+    int matched_tokens
+) {
+    if (matched_tokens <= 0) {
+        throw std::runtime_error(
+            "matched_tokens must be positive"
+        );
+    }
+
+    const llama_pos pos_min =
+        seq_pos_min(
+            mem,
+            source_seq_id
+        );
+
+    const llama_pos pos_max =
+        seq_pos_max(
+            mem,
+            source_seq_id
+        );
+
+    const llama_pos required_max =
+        static_cast<llama_pos>(matched_tokens - 1);
+
+    if (pos_min != 0 || pos_max < required_max) {
+        throw std::runtime_error(
+            "source cache does not contain "
+            "the required prefix range: "
+            "seq=" + std::to_string(
+                source_seq_id
+            )
+            + ", pos_min="
+            + std::to_string(pos_min)
+            + ", pos_max="
+            + std::to_string(pos_max)
+            + ", required_max="
+            + std::to_string(required_max)
+        );
+    }
+}
+
+void validate_exact_seq_prefix(
+    llama_memory_t mem,
+    llama_seq_id seq_id,
+    int expected_tokens,
+    const std::string& label
+) {
+    if (expected_tokens <= 0) {
+        throw std::runtime_error(
+            label
+            + ": expected_tokens must be positive"
+        );
+    }
+
+    const llama_pos pos_min =
+        seq_pos_min(
+            mem,
+            seq_id
+        );
+
+    const llama_pos pos_max =
+        seq_pos_max(
+            mem,
+            seq_id
+        );
+
+    const llama_pos expected_pos_max =
+        static_cast<llama_pos>(expected_tokens - 1);
+
+    if (pos_min != 0 || pos_max != expected_pos_max) {
+        throw std::runtime_error(
+            label
+            + ": unexpected sequence range: "
+            "seq=" + std::to_string(seq_id)
+            + ", pos_min="
+            + std::to_string(pos_min)
+            + ", pos_max="
+            + std::to_string(pos_max)
+            + ", expected_pos_max="
+            + std::to_string(
+                expected_pos_max
+            )
+        );
+    }
+}
+
+double copy_prefix_range(
+    llama_memory_t mem,
+    llama_seq_id source_seq_id,
+    llama_seq_id target_seq_id,
+    int prefix_tokens,
+    const std::string& label
+) {
+    validate_source_prefix_range(
+        mem,
+        source_seq_id,
+        prefix_tokens
+    );
+
+    Timer timer;
+
+    seq_copy(
+        mem,
+        source_seq_id,
+        target_seq_id,
+        0,
+        static_cast<llama_pos>(prefix_tokens)
+    );
+
+    const double copy_ms = timer.elapsed_ms();
+
+    validate_exact_seq_prefix(
+        mem,
+        target_seq_id,
+        prefix_tokens,
+        label
+    );
+
+    return copy_ms;
+}
+
+
+// ============================================================
+// Cached Request
+// ============================================================
+
+CachedRequestResult run_cached_request(
+    llama_context* ctx,
+    const llama_vocab* vocab,
+    const Config& cfg,
+    PrefixCacheManager& manager,
+    const PrefixWorkloadItem& prefix,
+    const QueryWorkloadItem& query
+) {
+    llama_memory_t mem = context_memory(ctx);
+
+    CachedRequestResult result;
+
+    result.prefix_name = prefix.prefix_name;
+    result.prefix_hash = prefix.prefix_hash;
+    result.worker_seq_id = manager.worker_seq_id();
+
+    // Full hit 不经过 reserve_entry，因此必须在统一入口记录容量快照。
+    result.cached_tokens_before = manager.cached_tokens();
+    result.cached_tokens_after = manager.cached_tokens();
+
+    // 每次请求开始前先清理 worker。
+    [[maybe_unused]] const bool initial_worker_clear_ok =
+        seq_remove(mem, result.worker_seq_id, -1, -1);
+
+    manager.begin_request();
+
+    const PrefixMatchResult lookup =
+        manager.find_longest_match(
+            prefix.prefix_tokens
+        );
+
+    // 调试输出：LCP 查找结果
+    std::cout
+        << "[lcp lookup]"
+        << " request=" << prefix.prefix_name
+        << " type="
+        << prefix_match_type_to_string(
+            lookup.match_type
+        )
+        << " matched_tokens="
+        << lookup.matched_tokens
+        << " request_tokens="
+        << lookup.requested_prefix_tokens
+        << " reuse_ratio="
+        << lookup.reuse_ratio
+        << " source_seq="
+        << lookup.matched_cache_seq_id
+        << "\n";
+
+    result.lookup_match_type = lookup.match_type;
+    result.matched_prefix_tokens = lookup.matched_tokens;
+    result.unmatched_prefix_tokens =
+        static_cast<int>(prefix.prefix_tokens.size()) - lookup.matched_tokens;
+    result.prefix_reuse_ratio = lookup.reuse_ratio;
+    result.source_cache_seq_id = lookup.matched_cache_seq_id;
+
+    // ================================================
+    // Full Hit / Partial Hit / Complete Miss 分支
+    // ================================================
+    llama_seq_id serving_cache_seq_id = -1;
+
+    if (lookup.match_type == PrefixMatchType::FullHit) {
+        result.applied_match_type = PrefixMatchType::FullHit;
+        result.full_hit = true;
+        result.hit = true;
+        result.partial_hit = false;
+        result.complete_miss = false;
+        result.any_reuse = true;
+
+        manager.record_full_hit(lookup.matched_prefix_hash);
+
+        serving_cache_seq_id = lookup.matched_cache_seq_id;
+        result.cache_seq_id = serving_cache_seq_id;
+    } else {
+        const bool has_partial_source =
+            lookup.match_type == PrefixMatchType::PartialHit;
+
+        const llama_seq_id protected_seq_id =
+            has_partial_source ? lookup.matched_cache_seq_id : -1;
+
+        PrefixInsertReservation reservation =
+            manager.reserve_entry(
+                prefix.prefix_hash,
+                prefix.prefix_tokens,
+                protected_seq_id
+            );
+
+        result.admitted = reservation.admitted;
+        result.admission_rejected = !reservation.admitted;
+        result.cached_tokens_before = reservation.cached_tokens_before;
+        result.cached_tokens_after = reservation.cached_tokens_after;
+
+        result.evicted_count =
+            static_cast<int>(reservation.evicted_entries.size());
+        result.evicted = result.evicted_count > 0;
+
+        std::ostringstream evicted_hashes;
+
+        for (size_t i = 0; i < reservation.evicted_entries.size(); ++i) {
+            const EvictedCacheRecord& victim = reservation.evicted_entries[i];
+
+            [[maybe_unused]] const bool victim_clear_ok =
+                seq_remove(mem, victim.cache_seq_id, -1, -1);
+
+            result.evicted_tokens += static_cast<int64_t>(victim.prefix_len);
+
+            if (i > 0) {
+                evicted_hashes << ";";
+            }
+
+            evicted_hashes << victim.prefix_hash;
+
+            if (i == 0) {
+                result.evicted_seq_id = victim.cache_seq_id;
+            }
+        }
+
+        result.evicted_hash = evicted_hashes.str();
+
+        // ------------------------------------------------
+        // 预留失败：走完整 fallback
+        // ------------------------------------------------
+        if (!reservation.admitted) {
+            manager.record_complete_miss();
+
+            result.applied_match_type = PrefixMatchType::Miss;
+            result.complete_miss = true;
+            result.fallback_to_uncached = true;
+
+            EvalStats prefix_eval =
+                eval_tokens(
+                    ctx,
+                    prefix.prefix_tokens,
+                    0,
+                    result.worker_seq_id,
+                    false
+                );
+
+            result.fallback_prefix_eval_ms = prefix_eval.eval_ms;
+
+            EvalStats query_eval =
+                eval_tokens(
+                    ctx,
+                    query.query_tokens,
+                    static_cast<int>(prefix.prefix_tokens.size()),
+                    result.worker_seq_id,
+                    true
+                );
+
+            result.query_eval_ms = query_eval.eval_ms;
+
+            result.effective_prefill_ms =
+                prefix_eval.eval_ms + query_eval.eval_ms;
+
+            result.request_prefill_ms = result.effective_prefill_ms;
+
+            result.decode =
+                decode_greedy(
+                    ctx,
+                    vocab,
+                    static_cast<int>(
+                        prefix.prefix_tokens.size() + query.query_tokens.size()
+                    ),
+                    cfg.n_predict,
+                    result.request_prefill_ms,
+                    result.worker_seq_id
+                );
+
+            result.output_text = result.decode.text;
+
+            Timer remove_timer;
+
+            result.worker_remove_ok =
+                seq_remove(
+                    mem,
+                    result.worker_seq_id,
+                    -1,
+                    -1
+                );
+
+            result.worker_remove_ms = remove_timer.elapsed_ms();
+
+            if (!result.worker_remove_ok) {
+                throw std::runtime_error(
+                    "failed to clear fallback worker"
+                );
+            }
+
+            result.cached_tokens_after = manager.cached_tokens();
+            result.peak_cached_tokens = manager.peak_cached_tokens();
+
+            return result;
+        }
+
+        // ------------------------------------------------
+        // 获得 Target Cache Seq
+        // ------------------------------------------------
+        result.target_cache_seq_id = reservation.cache_seq_id;
+        serving_cache_seq_id = reservation.cache_seq_id;
+        result.cache_seq_id = serving_cache_seq_id;
+
+        [[maybe_unused]] const bool target_clear_ok =
+            seq_remove(mem, serving_cache_seq_id, -1, -1);
+
+        // ------------------------------------------------
+        // 构建 prefix：Partial Hit 或 Complete Miss
+        // ------------------------------------------------
+        try {
+            if (has_partial_source) {
+                result.applied_match_type = PrefixMatchType::PartialHit;
+                result.partial_hit = true;
+                result.any_reuse = true;
+                result.partial_reuse_applied = true;
+
+                result.partial_source_copy_ms =
+                    copy_prefix_range(
+                        mem,
+                        lookup.matched_cache_seq_id,
+                        serving_cache_seq_id,
+                        lookup.matched_tokens,
+                        "partial source to target copy"
+                    );
+
+                const std::vector<llama_token> unmatched_tokens =
+                    slice_token_suffix(
+                        prefix.prefix_tokens,
+                        lookup.matched_tokens
+                    );
+
+                if (unmatched_tokens.empty()) {
+                    throw std::runtime_error(
+                        "partial hit produced empty suffix"
+                    );
+                }
+
+                EvalStats suffix_eval =
+                    eval_tokens(
+                        ctx,
+                        unmatched_tokens,
+                        lookup.matched_tokens,
+                        serving_cache_seq_id,
+                        false
+                    );
+
+                result.unmatched_prefix_eval_ms = suffix_eval.eval_ms;
+
+                result.prefix_build_ms =
+                    result.partial_source_copy_ms + result.unmatched_prefix_eval_ms;
+
+                validate_exact_seq_prefix(
+                    mem,
+                    serving_cache_seq_id,
+                    static_cast<int>(prefix.prefix_tokens.size()),
+                    "partial prefix build"
+                );
+
+                const llama_pos target_pos_max =
+                    seq_pos_max(mem, serving_cache_seq_id);
+
+                manager.update_after_build(
+                    prefix.prefix_hash,
+                    prefix.prefix_tokens,
+                    result.prefix_build_ms,
+                    target_pos_max
+                );
+
+                manager.record_partial_hit(lookup.matched_prefix_hash);
+
+                result.partial_promoted = true;
+            } else {
+                result.applied_match_type = PrefixMatchType::Miss;
+                result.complete_miss = true;
+
+                EvalStats prefix_eval =
+                    eval_tokens(
+                        ctx,
+                        prefix.prefix_tokens,
+                        0,
+                        serving_cache_seq_id,
+                        false
+                    );
+
+                result.prefix_build_ms = prefix_eval.eval_ms;
+
+                validate_exact_seq_prefix(
+                    mem,
+                    serving_cache_seq_id,
+                    static_cast<int>(prefix.prefix_tokens.size()),
+                    "complete prefix build"
+                );
+
+                const llama_pos target_pos_max =
+                    seq_pos_max(mem, serving_cache_seq_id);
+
+                manager.update_after_build(
+                    prefix.prefix_hash,
+                    prefix.prefix_tokens,
+                    result.prefix_build_ms,
+                    target_pos_max
+                );
+
+                manager.record_complete_miss();
+            }
+        } catch (...) {
+            [[maybe_unused]] const bool rollback_clear_ok =
+                seq_remove(mem, serving_cache_seq_id, -1, -1);
+            manager.rollback_insert(prefix.prefix_hash);
+            throw;
+        }
+    }
+
+    // ================================================
+    // Copy Prefix To Worker
+    // ================================================
+    const int request_prefix_tokens =
+        static_cast<int>(prefix.prefix_tokens.size());
+
+    result.seq_copy_ms =
+        copy_prefix_range(
+            mem,
+            serving_cache_seq_id,
+            result.worker_seq_id,
+            request_prefix_tokens,
+            "serving cache to worker copy"
+        );
+
+    result.worker_pos_max_after_copy =
+        seq_pos_max(mem, result.worker_seq_id);
+
+    // ================================================
+    // Query eval
+    // ================================================
+    EvalStats query_eval =
+        eval_tokens(
+            ctx,
+            query.query_tokens,
+            request_prefix_tokens,
+            result.worker_seq_id,
+            true
+        );
+
+    result.query_eval_ms = query_eval.eval_ms;
+
+    // ================================================
+    // effective_prefill_ms 根据路径不同
+    // ================================================
+    if (result.applied_match_type == PrefixMatchType::FullHit) {
+        result.effective_prefill_ms =
+            result.seq_copy_ms + result.query_eval_ms;
+    } else if (result.applied_match_type == PrefixMatchType::PartialHit) {
+        result.effective_prefill_ms =
+            result.prefix_build_ms + result.seq_copy_ms + result.query_eval_ms;
+    } else {
+        // Miss 的 effective prefill 不包括 cold build
+        result.effective_prefill_ms =
+            result.seq_copy_ms + result.query_eval_ms;
+    }
+
+    result.request_prefill_ms =
+        result.prefix_build_ms + result.seq_copy_ms + result.query_eval_ms;
+
+    // ================================================
+    // Decode
+    // ================================================
+    result.decode =
+        decode_greedy(
+            ctx,
+            vocab,
+            request_prefix_tokens + static_cast<int>(query.query_tokens.size()),
+            cfg.n_predict,
+            result.request_prefill_ms,
+            result.worker_seq_id
+        );
+
+    result.output_text = result.decode.text;
+
+    // ================================================
+    // 清理 worker
+    // ================================================
+    const llama_pos serving_pos_max_before =
+        seq_pos_max(mem, serving_cache_seq_id);
+
+    Timer remove_timer;
+
+    result.worker_remove_ok =
+        seq_remove(
+            mem,
+            result.worker_seq_id,
+            -1,
+            -1
+        );
+
+    result.worker_remove_ms = remove_timer.elapsed_ms();
+
+    if (!result.worker_remove_ok) {
+        throw std::runtime_error(
+            "failed to clear worker after request"
+        );
+    }
+
+    const llama_pos serving_pos_max_after =
+        seq_pos_max(mem, serving_cache_seq_id);
+
+    if (serving_pos_max_after != serving_pos_max_before) {
+        throw std::runtime_error(
+            "serving cache sequence changed after worker cleanup"
+        );
+    }
+
+    result.cache_pos_max_after_worker_remove = serving_pos_max_after;
+
+    result.cached_tokens_after = manager.cached_tokens();
+    result.peak_cached_tokens = manager.peak_cached_tokens();
+
+    return result;
+}
+
+
+// ============================================================
+// Correctness / Printing
+// ============================================================
+
+bool tokens_equal(
+    const std::vector<llama_token>& a,
+    const std::vector<llama_token>& b
+) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+
+    for (size_t i = 0; i < a.size(); ++i) {
+        if (a[i] != b[i]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void print_token_mismatch(
+    const llama_vocab* vocab,
+    const std::vector<llama_token>& baseline,
+    const std::vector<llama_token>& cached
+) {
+    const size_t n = std::min(baseline.size(), cached.size());
+
+    for (size_t i = 0; i < n; ++i) {
+        if (baseline[i] != cached[i]) {
+            std::cout << "[mismatch]\n";
+            std::cout << "index          = " << i << "\n";
+            std::cout << "baseline_id    = " << baseline[i] << "\n";
+            std::cout << "cached_id      = " << cached[i] << "\n";
+            std::cout << "baseline_piece = [" << token_to_piece(vocab, baseline[i]) << "]\n";
+            std::cout << "cached_piece   = [" << token_to_piece(vocab, cached[i]) << "]\n";
+            return;
+        }
+    }
+
+    if (baseline.size() != cached.size()) {
+        std::cout << "[length mismatch]\n";
+        std::cout << "baseline_size = " << baseline.size() << "\n";
+        std::cout << "cached_size   = " << cached.size() << "\n";
+    }
+}
+
+
+}  // namespace
+
+WorkloadRunner::WorkloadRunner(
+    const Config& cfg,
+    LlamaRuntimeAdapter& runtime,
+    const SemanticWorkload& workload,
+    PrefixCacheManager& manager,
+    const CacheBudgetPlan& budget_plan,
+    const ContextCapacityPlan& context_plan,
+    double model_load_ms
+) : cfg_(cfg),
+    runtime_(runtime),
+    workload_(workload),
+    manager_(manager),
+    budget_plan_(budget_plan),
+    context_plan_(context_plan),
+    model_load_ms_(model_load_ms) {}
+
+int WorkloadRunner::run() {
+    print_workload_summary(
+        cfg_, model_load_ms_, workload_.prefixes,
+        workload_.queries, workload_.requests
+    );
+
+    validate_workload_batch_capacity(
+        cfg_, workload_.prefixes, workload_.queries
+    );
+    print_cache_budget_plan(cfg_, budget_plan_);
+
+    const uint32_t cached_n_seq_max =
+        static_cast<uint32_t>(cfg_.max_cache_entries + 1);
+    LlamaContextHandle cached_context =
+        runtime_.create_context(cfg_, cached_n_seq_max, true);
+    llama_context* cached_ctx = cached_context.get();
+
+    validate_context_capacity(
+        cached_ctx, context_plan_, "cached_context", true
+    );
+
+    const llama_vocab* vocab = runtime_.vocab();
+    bool all_match = true;
+
+    for (size_t i = 0; i < workload_.requests.size(); ++i) {
+        const RequestWorkloadItem& request = workload_.requests[i];
+        const PrefixWorkloadItem& prefix = workload_.prefixes.at(
+            static_cast<size_t>(request.prefix_index)
+        );
+        const QueryWorkloadItem& query = workload_.queries.at(
+            static_cast<size_t>(request.query_index)
+        );
+
+        RunResult baseline = run_split_seq_baseline(
+            runtime_, cfg_, prefix.prefix_tokens, query.query_tokens
+        );
+        CachedRequestResult cached = run_cached_request(
+            cached_ctx, vocab, cfg_, manager_, prefix, query
+        );
+
+        manager_.validate_invariants();
+        const bool match = tokens_equal(
+            baseline.decode.generated_tokens,
+            cached.decode.generated_tokens
+        );
+        all_match = all_match && match;
+
+        print_request_result(
+            static_cast<int>(i + 1), prefix, query,
+            baseline, cached, match
+        );
+        append_csv_request(
+            cfg_, budget_plan_, static_cast<int>(i + 1),
+            prefix, query, baseline, cached, match
+        );
+
+        if (!match) {
+            print_token_mismatch(
+                vocab,
+                baseline.decode.generated_tokens,
+                cached.decode.generated_tokens
+            );
+        }
+        manager_.dump_entries();
+    }
+
+    print_final_summary_begin(
+        manager_.stats(), manager_.max_cache_tokens(), manager_.cached_tokens()
+    );
+    manager_.dump_entries();
+    print_final_summary_end();
+
+    std::cout << "[final correctness] all_match="
+              << (all_match ? "true" : "false") << "\n";
+    return all_match ? 0 : 2;
+}

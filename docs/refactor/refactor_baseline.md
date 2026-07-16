@@ -118,3 +118,15 @@ R2_vs_R3_tokens_match   = true
 - Cache sequence ID、eviction hash/order、cached/peak token、admission/fallback、matched/unmatched token、Context/position 和生成 token 数全部一致；仅计时字段波动。
 - 每个请求完成后运行轻量 Cache 不变量检查，entry/token 上限、occupancy 求和、active/free sequence ID 唯一性与池完整性均通过；source protection、rollback 和 LRU/eviction 逻辑为原样移动，并由离散回归确认顺序未变。
 - `main.cpp` 从 2411 行缩短到 1724 行。
+
+## 第四批 Workload/Planner/Runner 抽取回归
+
+- 重构前 HEAD：`d1a0145`；本批提交标题：`refactor: extract workload runner and slim benchmark entrypoint`。
+- `main.cpp` 从 1724 行缩短到 65 行，只保留解析、对象组装、启动和错误出口。
+- configure/build、`--help`、Exact、Partial 使用既有命令；`--help` 和 CSV header 字节级一致。
+- Exact 仍为 6 请求、Full/Partial/Miss=`3/2/1`、eviction=1、全 match、`all_match=true`。
+- Partial 仍为 6 请求、Full/Partial/Miss=`2/3/1`、eviction=2、match=`true,false,false,true,true,true`、`all_match=false`，ID 保持 `18493→16`、`86119→16`。
+- Request 顺序、sequence ID、cached/peak token、admission/fallback/promotion、Context capacity、prompt/query/matched/unmatched token 和生成 token 数全部一致，仅计时字段波动。
+- Semantic 最小回归通过：用进程替换提供 `system_general/query_summary` 单请求 trace，CSV 1 行且 `all_match=true`，未修改正式 prompts。
+- 错误路径均在请求执行前以退出码 1 失败且不崩溃：缺失 manifest、缺失 trace、未知 prefix 引用、`max_cache_entries=0`、`max_cache_tokens=-1`、`n_ctx=256` 容量不足；错误字符串分别保持现有语义。
+- 独立 Probe 继续得到 `R1_vs_R2A_tokens_match=true`、`R2_vs_R3_tokens_match=true`、`all_expected_matches=false`，诊断仍为 `source_prefix_batch_shape_changes_shared_kv_output`。
