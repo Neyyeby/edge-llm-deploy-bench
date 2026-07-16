@@ -92,3 +92,5 @@ outputs/kv_sequence_cache/
 
 # Prefix Cache Manager generated benchmark artifacts
 outputs/prefix_cache_manager/
+
+diagnostics/llama_cpp_seq_share_probe/outputs
