@@ -70,6 +70,19 @@ struct CacheBudgetPlan {
     int effective_max_cache_tokens = 0;
 };
 
+struct ContextCapacityPlan {
+    int max_prefix_tokens = 0;
+    int query_tokens = 0;
+    int n_predict = 0;
+    int safety_tokens = 0;
+    int required_cache_seq_tokens = 0;
+    int required_worker_seq_tokens = 0;
+    int64_t required_cache_budget_tokens = 0;
+    int64_t required_total_ctx_tokens = 0;
+    uint32_t cached_n_seq_max = 0;
+    int64_t estimated_min_cached_ctx = 0;
+};
+
 struct PrefixCacheStats {
     int requests = 0;
     int hits = 0;

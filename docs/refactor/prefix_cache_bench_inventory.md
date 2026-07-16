@@ -15,7 +15,7 @@
 - `EvalStats`、`DecodeResult`、`RunResult`：prefill/decode 结果；本轮移至 `common/types.h`。
 - `PrefixType`、`PrefixWorkloadItem`、`QueryWorkloadItem`、`RequestWorkloadItem`、`SemanticWorkload`：工作负载数据；本轮移至 `common/types.h`。
 - `CacheBudgetPlan`：token budget 计算结果；本轮移至 `common/types.h`，计算算法仍留在 main。
-- `ContextCapacityPlan`：Context 容量规划，当前仍为 main 私有类型；未来属于 Runtime/Context planning。
+- `ContextCapacityPlan`：Context 容量规划数据；第二批移至 `common/types.h`，规划算法仍留在 main。
 - `PrefixCacheEntry`、`EvictedCacheRecord`、`PrefixMatchResult`、`PrefixInsertReservation`：Cache 算法内部数据；当前留在 main，未来属于 PrefixCacheManager。
 - `PrefixCacheStats`、`PrefixMatchType`、`CachedRequestResult`：Cache/请求结果的跨模块数据；本轮移至 `common/types.h`。
 - `PrefixCacheManager`：lookup、LRU、admission、token budget、promotion、eviction 和 KV sequence 生命周期；本轮不改，未来独立为 PrefixCacheManager 模块。
@@ -24,11 +24,11 @@
 
 - `print_help`、`parse_args`：CLI 输出、解析与校验；已移至 `common/config.cpp`。
 - `read_text_file`、`trim_copy`、`read_tsv_rows`：输入读取；未来属于 WorkloadLoader。
-- `tokenize`、`token_to_piece`、`eval_tokens`、`create_context`、`clear_seq`：llama.cpp Context/Token 工具；未来属于 Runtime adapter。
+- `tokenize`、`token_to_piece`、`eval_tokens`、Context/Model/Backend 生命周期与 KV sequence 原语：第二批已移至 `runtime/llama_runtime_adapter.{h,cpp}`。
 - `hash_tokens`、`slice_prefix`、`slice_token_suffix`、`make_prefix_item`：工作负载 token 构造；未来属于 WorkloadLoader。
 - `load_semantic_workload`、`build_*_workload`、`build_*_request_sequence`、`wrap_prefix_sequence_as_requests`：工作负载构造；未来属于 WorkloadRunner/Loader。
-- `decode_greedy`：现有 greedy sampler/decode；未来属于 Sampler/Runtime，本轮保持原样。
-- `make_cache_budget_plan`、`validate_workload_batch_capacity`、`make_context_capacity_plan`、`validate_context_capacity`：运行容量规划；未来属于 Runtime/Context planning。
+- `decode_greedy`：decode loop 和 EOG/计时业务语义仍在 main；greedy sampler 生命周期、sample、accept 已移至 `runtime/sampler.{h,cpp}`。
+- `make_cache_budget_plan`、`validate_workload_batch_capacity`、`make_context_capacity_plan`：容量规划仍在 main；读取真实 Context 容量、校验与原格式输出已移至 Runtime Adapter。
 - `common_prefix_length`、`run_cached_request` 以及 `PrefixCacheManager` 方法：Prefix 查找、KV 复用、promotion、admission/eviction；未来属于 PrefixCacheManager，本轮保持算法原样。
 - `run_split_seq_baseline`：每请求基线 Context 路径；未来属于 WorkloadRunner/Runtime。
 - `tokens_equal`、`print_token_mismatch`：正确性诊断；当前保留 main，未来可归 WorkloadRunner diagnostics。
@@ -48,7 +48,7 @@
 
 ## `cpp/llama_runtime` 复用判断
 
-可复用方向：RAII 管理 model/context、tokenize、token-to-piece、EOG 判断、基础 eval/decode 计时接口。暂不直接复用：该 Runtime 当前按单 sequence 生成，Context 参数（如 `n_batch`）与本 benchmark 不完全一致，而且包含非 greedy 的 top-k/top-p/temperature 分支；Prefix benchmark 需要 unified multi-sequence KV、sequence copy/remove 和 partial promotion。直接接入会扩大本轮行为风险，因此留待 Runtime adapter 专项拆分。
+可复用方向仍是 RAII、tokenize、token-to-piece、EOG 和基础 eval/decode 的概念与接口形状，但不能直接链接其实现：已有 Runtime 使用单 sequence、`n_batch=n_ctx`、基于 Context 状态决定 `add_special`，且包含 top-k/top-p/temperature 分支；本 benchmark 必须保持显式 `add_special`、独立 `n_batch/n_ubatch`、unified multi-sequence KV 和现有日志。第二批因此建立了小型 Benchmark Adapter，没有修改或复制已有大型 Runtime。
 
 ## 本轮实际修改文件
 
@@ -59,5 +59,9 @@
 - `cpp/prefix_cache_manager_bench/common/types.h`
 - `cpp/prefix_cache_manager_bench/benchmark/metrics.h`
 - `cpp/prefix_cache_manager_bench/benchmark/metrics.cpp`
+- `cpp/prefix_cache_manager_bench/runtime/llama_runtime_adapter.h`
+- `cpp/prefix_cache_manager_bench/runtime/llama_runtime_adapter.cpp`
+- `cpp/prefix_cache_manager_bench/runtime/sampler.h`
+- `cpp/prefix_cache_manager_bench/runtime/sampler.cpp`
 - `docs/refactor/prefix_cache_bench_inventory.md`
 - `docs/refactor/refactor_baseline.md`

@@ -2,6 +2,8 @@
 #include "config.h"
 #include "metrics.h"
 #include "types.h"
+#include "llama_runtime_adapter.h"
+#include "sampler.h"
 
 #include <algorithm>
 #include <chrono>
@@ -66,73 +68,6 @@ std::string read_text_file(const std::string& path) {
         (std::istreambuf_iterator<char>(ifs)),
         std::istreambuf_iterator<char>()
     );
-}
-
-std::vector<llama_token> tokenize(
-    const llama_vocab* vocab,
-    const std::string& text,
-    bool add_special
-) {
-    const int32_t text_len = static_cast<int32_t>(text.size());
-
-    int32_t n = llama_tokenize(
-        vocab,
-        text.c_str(),
-        text_len,
-        nullptr,
-        0,
-        add_special,
-        true
-    );
-
-    if (n < 0) {
-        n = -n;
-    }
-
-    if (n <= 0) {
-        throw std::runtime_error("unexpected token count in tokenizer sizing call");
-    }
-
-    std::vector<llama_token> tokens(static_cast<size_t>(n));
-
-    const int32_t n_actual = llama_tokenize(
-        vocab,
-        text.c_str(),
-        text_len,
-        tokens.data(),
-        static_cast<int32_t>(tokens.size()),
-        add_special,
-        true
-    );
-
-    if (n_actual <= 0) {
-        throw std::runtime_error("llama_tokenize failed");
-    }
-
-    tokens.resize(static_cast<size_t>(n_actual));
-    return tokens;
-}
-
-std::string token_to_piece(const llama_vocab* vocab, llama_token token) {
-    std::vector<char> buf(128);
-
-    while (true) {
-        const int n = llama_token_to_piece(
-            vocab,
-            token,
-            buf.data(),
-            static_cast<int32_t>(buf.size()),
-            0,
-            true
-        );
-
-        if (n < 0) {
-            buf.resize(buf.size() * 2);
-            continue;
-        }
-
-        return std::string(buf.data(), static_cast<size_t>(n));
-    }
 }
 
 std::string hash_tokens(const std::vector<llama_token>& tokens) {
@@ -633,100 +568,6 @@ wrap_prefix_sequence_as_requests(
 // llama.cpp Runtime Helpers
 // ============================================================
 
-llama_context* create_context(
-    llama_model* model,
-    const Config& cfg,
-    uint32_t n_seq_max,
-    bool kv_unified
-) {
-    if (n_seq_max == 0) {
-        throw std::runtime_error("n_seq_max must be positive");
-    }
-
-    llama_context_params ctx_params = llama_context_default_params();
-
-    ctx_params.n_ctx = static_cast<uint32_t>(cfg.n_ctx);
-    ctx_params.n_batch = static_cast<uint32_t>(cfg.n_batch);
-    ctx_params.n_ubatch = static_cast<uint32_t>(cfg.n_ubatch);
-
-    // cache seq ids: 0...(max_cache_entries - 1)
-    // worker seq id: max_cache_entries
-    ctx_params.n_seq_max = n_seq_max;
-
-    // Partial KV reuse requires all logical sequences to share one KV stream.
-    // Otherwise a range-based seq_cp becomes a cross-stream buffer copy and
-    // llama.cpp only permits a full-buffer copy in that path.
-    ctx_params.kv_unified = kv_unified;
-
-    ctx_params.n_threads = cfg.n_threads;
-    ctx_params.n_threads_batch = cfg.n_threads;
-    ctx_params.no_perf = false;
-
-    llama_context* ctx = llama_init_from_model(model, ctx_params);
-    if (!ctx) {
-        throw std::runtime_error("failed to create llama context");
-    }
-
-    return ctx;
-}
-
-void clear_seq(llama_context* ctx, llama_seq_id seq_id) {
-    llama_memory_t mem = llama_get_memory(ctx);
-
-    llama_memory_seq_rm(mem, seq_id, -1, -1);
-}
-
-EvalStats eval_tokens(
-    llama_context* ctx,
-    const std::vector<llama_token>& tokens,
-    int start_pos,
-    llama_seq_id seq_id,
-    bool logits_last
-) {
-    if (tokens.empty()) {
-        return {};
-    }
-
-    llama_batch batch = llama_batch_init(
-        static_cast<int32_t>(tokens.size()),
-        0,
-        1
-    );
-
-    batch.n_tokens = static_cast<int32_t>(tokens.size());
-
-    for (int32_t i = 0; i < batch.n_tokens; ++i) {
-        batch.token[i] = tokens[static_cast<size_t>(i)];
-        batch.pos[i] = static_cast<llama_pos>(start_pos + i);
-
-        batch.n_seq_id[i] = 1;
-        batch.seq_id[i][0] = seq_id;
-
-        batch.logits[i] = 0;
-    }
-
-    if (logits_last) {
-        batch.logits[batch.n_tokens - 1] = 1;
-    }
-
-    Timer timer;
-    const int ret = llama_decode(ctx, batch);
-    const double eval_ms = timer.elapsed_ms();
-
-    llama_batch_free(batch);
-
-    if (ret != 0) {
-        throw std::runtime_error(
-            "llama_decode failed during eval_tokens, ret=" + std::to_string(ret)
-        );
-    }
-
-    EvalStats stats;
-    stats.eval_ms = eval_ms;
-    stats.n_tokens = static_cast<int>(tokens.size());
-    return stats;
-}
-
 DecodeResult decode_greedy(
     llama_context* ctx,
     const llama_vocab* vocab,
@@ -737,16 +578,13 @@ DecodeResult decode_greedy(
 ) {
     DecodeResult result;
 
-    llama_sampler* sampler = llama_sampler_init_greedy();
-    if (!sampler) {
-        throw std::runtime_error("failed to create greedy sampler");
-    }
+    GreedySampler sampler;
 
     Timer total_decode_timer;
 
     for (int i = 0; i < n_predict; ++i) {
         Timer sample_timer;
-        llama_token token = llama_sampler_sample(sampler, ctx, -1);
+        llama_token token = sampler.sample(ctx, -1);
         const double sample_ms = sample_timer.elapsed_ms();
 
         if (i == 0) {
@@ -754,9 +592,9 @@ DecodeResult decode_greedy(
             result.ttft_ms = prefix_to_logits_ms + sample_ms;
         }
 
-        llama_sampler_accept(sampler, token);
+        sampler.accept(token);
 
-        if (llama_vocab_is_eog(vocab, token)) {
+        if (is_eog_token(vocab, token)) {
             break;
         }
 
@@ -786,7 +624,6 @@ DecodeResult decode_greedy(
         result.tpot_ms = 0.0;
     }
 
-    llama_sampler_free(sampler);
     return result;
 }
 
@@ -909,30 +746,6 @@ void print_cache_budget_plan(
 // Context Capacity Plan & Validation
 // ============================================================
 
-struct ContextCapacityPlan {
-    int max_prefix_tokens = 0;
-    int query_tokens = 0;
-    int n_predict = 0;
-    int safety_tokens = 0;
-
-    // 单个 cache sequence 至少要能容纳最长 prefix。
-    int required_cache_seq_tokens = 0;
-
-    // admission reject 时，worker 可能独立计算完整 prefix + query + decode。
-    int required_worker_seq_tokens = 0;
-
-    // PrefixCacheManager 允许保留的逻辑 cache token 总量。
-    int64_t required_cache_budget_tokens = 0;
-
-    // Unified KV 下的保守总容量：cache budget + worker headroom。
-    int64_t required_total_ctx_tokens = 0;
-
-    uint32_t cached_n_seq_max = 0;
-
-    // 启动前估算值；创建 context 后仍需查询真实容量。
-    int64_t estimated_min_cached_ctx = 0;
-};
-
 void validate_workload_batch_capacity(
     const Config& cfg,
     const std::vector<PrefixWorkloadItem>& prefixes,
@@ -1035,94 +848,6 @@ ContextCapacityPlan make_context_capacity_plan(
 // Validate Context Capacity
 // ============================================================
 
-void validate_context_capacity(
-    const llama_context* ctx,
-    const ContextCapacityPlan& plan,
-    const std::string& context_name,
-    bool require_unified
-) {
-    const uint32_t actual_n_ctx = llama_n_ctx(ctx);
-    const uint32_t actual_n_ctx_seq = llama_n_ctx_seq(ctx);
-    const uint32_t actual_n_seq_max = llama_n_seq_max(ctx);
-
-    std::cout
-        << "============================================================\n"
-        << " Context Capacity: " << context_name << "\n"
-        << "============================================================\n"
-        << "actual_n_ctx                 = "
-        << actual_n_ctx << "\n"
-        << "actual_n_ctx_seq             = "
-        << actual_n_ctx_seq << "\n"
-        << "actual_n_seq_max             = "
-        << actual_n_seq_max << "\n"
-        << "required_cache_seq           = "
-        << plan.required_cache_seq_tokens << "\n"
-        << "required_worker_seq          = "
-        << plan.required_worker_seq_tokens << "\n"
-        << "required_cache_budget        = "
-        << plan.required_cache_budget_tokens << "\n"
-        << "required_total_ctx           = "
-        << plan.required_total_ctx_tokens << "\n"
-        << "required_n_seq_max           = "
-        << plan.cached_n_seq_max << "\n"
-        << "require_unified              = "
-        << (require_unified ? 1 : 0) << "\n"
-        << "estimated_min_cached_ctx     = "
-        << plan.estimated_min_cached_ctx << "\n"
-        << "============================================================\n";
-
-    if (actual_n_seq_max < plan.cached_n_seq_max) {
-        throw std::runtime_error(
-            context_name
-            + " n_seq_max is too small: actual="
-            + std::to_string(actual_n_seq_max)
-            + ", required="
-            + std::to_string(plan.cached_n_seq_max)
-        );
-    }
-
-    if (require_unified && actual_n_ctx_seq != actual_n_ctx) {
-        throw std::runtime_error(
-            context_name
-            + " is not using unified KV cache: actual_n_ctx="
-            + std::to_string(actual_n_ctx)
-            + ", actual_n_ctx_seq="
-            + std::to_string(actual_n_ctx_seq)
-            + ". Set ctx_params.kv_unified=true for the cached context."
-        );
-    }
-
-    if (
-        static_cast<int64_t>(actual_n_ctx)
-        < plan.required_total_ctx_tokens
-    ) {
-        throw std::runtime_error(
-            context_name
-            + " total KV capacity is too small: actual_n_ctx="
-            + std::to_string(actual_n_ctx)
-            + ", required_total_ctx_tokens="
-            + std::to_string(plan.required_total_ctx_tokens)
-            + ". Increase --ctx or reduce --max-cache-tokens, "
-              "prefix length, n_predict, or worker safety tokens."
-        );
-    }
-
-    if (
-        static_cast<int>(actual_n_ctx_seq)
-        < plan.required_worker_seq_tokens
-    ) {
-        throw std::runtime_error(
-            context_name
-            + " per-sequence context is too small: actual_n_ctx_seq="
-            + std::to_string(actual_n_ctx_seq)
-            + ", required_worker_seq_tokens="
-            + std::to_string(plan.required_worker_seq_tokens)
-        );
-    }
-}
-
-// ============================================================
-// Prefix Cache Types
 // ============================================================
 
 struct PrefixCacheEntry {
@@ -1819,21 +1544,21 @@ private:
 // ============================================================
 
 RunResult run_split_seq_baseline(
-    llama_model* model,
-    const llama_vocab* vocab,
+    const LlamaRuntimeAdapter& runtime,
     const Config& cfg,
     const std::vector<llama_token>& prefix_tokens,
     const std::vector<llama_token>& query_tokens
 ) {
     constexpr llama_seq_id kBaselineSeqid = 0;
-    llama_context* ctx = create_context(
-        model,
+    LlamaContextHandle context = runtime.create_context(
         cfg,
         1,
         false
     );
+    llama_context* ctx = context.get();
+    const llama_vocab* vocab = runtime.vocab();
 
-    const uint32_t actual_n_ctx_seq = llama_n_ctx_seq(ctx);
+    const uint32_t actual_n_ctx_seq = context_sequence_size(ctx);
 
     const int required_tokens =
         static_cast<int>(
@@ -1843,8 +1568,6 @@ RunResult run_split_seq_baseline(
         );
 
     if (static_cast<int>(actual_n_ctx_seq) < required_tokens) {
-        llama_free(ctx);
-
         throw std::runtime_error(
             "baseline context is too small: "
             "actual_n_ctx_seq=" +
@@ -1885,7 +1608,6 @@ RunResult run_split_seq_baseline(
 
     result.output_text = result.decode.text;
     
-    llama_free(ctx);
     return result;
 }
 
@@ -1905,13 +1627,13 @@ void validate_source_prefix_range(
     }
 
     const llama_pos pos_min =
-        llama_memory_seq_pos_min(
+        seq_pos_min(
             mem,
             source_seq_id
         );
 
     const llama_pos pos_max =
-        llama_memory_seq_pos_max(
+        seq_pos_max(
             mem,
             source_seq_id
         );
@@ -1950,13 +1672,13 @@ void validate_exact_seq_prefix(
     }
 
     const llama_pos pos_min =
-        llama_memory_seq_pos_min(
+        seq_pos_min(
             mem,
             seq_id
         );
 
     const llama_pos pos_max =
-        llama_memory_seq_pos_max(
+        seq_pos_max(
             mem,
             seq_id
         );
@@ -1996,7 +1718,7 @@ double copy_prefix_range(
 
     Timer timer;
 
-    llama_memory_seq_cp(
+    seq_copy(
         mem,
         source_seq_id,
         target_seq_id,
@@ -2029,7 +1751,7 @@ CachedRequestResult run_cached_request(
     const PrefixWorkloadItem& prefix,
     const QueryWorkloadItem& query
 ) {
-    llama_memory_t mem = llama_get_memory(ctx);
+    llama_memory_t mem = context_memory(ctx);
 
     CachedRequestResult result;
 
@@ -2042,7 +1764,8 @@ CachedRequestResult run_cached_request(
     result.cached_tokens_after = manager.cached_tokens();
 
     // 每次请求开始前先清理 worker。
-    clear_seq(ctx, result.worker_seq_id);
+    [[maybe_unused]] const bool initial_worker_clear_ok =
+        seq_remove(mem, result.worker_seq_id, -1, -1);
 
     manager.begin_request();
 
@@ -2121,7 +1844,8 @@ CachedRequestResult run_cached_request(
         for (size_t i = 0; i < reservation.evicted_entries.size(); ++i) {
             const EvictedCacheRecord& victim = reservation.evicted_entries[i];
 
-            clear_seq(ctx, victim.cache_seq_id);
+            [[maybe_unused]] const bool victim_clear_ok =
+                seq_remove(mem, victim.cache_seq_id, -1, -1);
 
             result.evicted_tokens += static_cast<int64_t>(victim.prefix_len);
 
@@ -2192,7 +1916,7 @@ CachedRequestResult run_cached_request(
             Timer remove_timer;
 
             result.worker_remove_ok =
-                llama_memory_seq_rm(
+                seq_remove(
                     mem,
                     result.worker_seq_id,
                     -1,
@@ -2220,7 +1944,8 @@ CachedRequestResult run_cached_request(
         serving_cache_seq_id = reservation.cache_seq_id;
         result.cache_seq_id = serving_cache_seq_id;
 
-        clear_seq(ctx, serving_cache_seq_id);
+        [[maybe_unused]] const bool target_clear_ok =
+            seq_remove(mem, serving_cache_seq_id, -1, -1);
 
         // ------------------------------------------------
         // 构建 prefix：Partial Hit 或 Complete Miss
@@ -2275,7 +2000,7 @@ CachedRequestResult run_cached_request(
                 );
 
                 const llama_pos target_pos_max =
-                    llama_memory_seq_pos_max(mem, serving_cache_seq_id);
+                    seq_pos_max(mem, serving_cache_seq_id);
 
                 manager.update_after_build(
                     prefix.prefix_hash,
@@ -2310,7 +2035,7 @@ CachedRequestResult run_cached_request(
                 );
 
                 const llama_pos target_pos_max =
-                    llama_memory_seq_pos_max(mem, serving_cache_seq_id);
+                    seq_pos_max(mem, serving_cache_seq_id);
 
                 manager.update_after_build(
                     prefix.prefix_hash,
@@ -2322,7 +2047,8 @@ CachedRequestResult run_cached_request(
                 manager.record_complete_miss();
             }
         } catch (...) {
-            clear_seq(ctx, serving_cache_seq_id);
+            [[maybe_unused]] const bool rollback_clear_ok =
+                seq_remove(mem, serving_cache_seq_id, -1, -1);
             manager.rollback_insert(prefix.prefix_hash);
             throw;
         }
@@ -2344,7 +2070,7 @@ CachedRequestResult run_cached_request(
         );
 
     result.worker_pos_max_after_copy =
-        llama_memory_seq_pos_max(mem, result.worker_seq_id);
+        seq_pos_max(mem, result.worker_seq_id);
 
     // ================================================
     // Query eval
@@ -2397,12 +2123,12 @@ CachedRequestResult run_cached_request(
     // 清理 worker
     // ================================================
     const llama_pos serving_pos_max_before =
-        llama_memory_seq_pos_max(mem, serving_cache_seq_id);
+        seq_pos_max(mem, serving_cache_seq_id);
 
     Timer remove_timer;
 
     result.worker_remove_ok =
-        llama_memory_seq_rm(
+        seq_remove(
             mem,
             result.worker_seq_id,
             -1,
@@ -2418,7 +2144,7 @@ CachedRequestResult run_cached_request(
     }
 
     const llama_pos serving_pos_max_after =
-        llama_memory_seq_pos_max(mem, serving_cache_seq_id);
+        seq_pos_max(mem, serving_cache_seq_id);
 
     if (serving_pos_max_after != serving_pos_max_before) {
         throw std::runtime_error(
@@ -2488,23 +2214,13 @@ int main(int argc, char** argv) {
     try {
         const Config cfg = parse_args(argc, argv);
 
-        llama_backend_init();
-
-        llama_model_params model_params = llama_model_default_params();
-        model_params.n_gpu_layers = cfg.n_gpu_layers;
+        LlamaRuntimeAdapter runtime;
 
         Timer load_timer;
-        llama_model* model = llama_model_load_from_file(
-            cfg.model_path.c_str(),
-            model_params
-        );
+        runtime.load_model(cfg.model_path, cfg.n_gpu_layers);
         const double model_load_ms = load_timer.elapsed_ms();
 
-        if (!model) {
-            throw std::runtime_error("failed to load model: " + cfg.model_path);
-        }
-
-        const llama_vocab* vocab = llama_model_get_vocab(model);
+        const llama_vocab* vocab = runtime.vocab();
 
         std::vector<PrefixWorkloadItem> prefixes;
         std::vector<QueryWorkloadItem> queries;
@@ -2587,13 +2303,13 @@ int main(int argc, char** argv) {
         const uint32_t cached_n_seq_max = 
             static_cast<uint32_t>(cfg.max_cache_entries + 1);
 
-        llama_context* cached_ctx =
-            create_context(
-                model,
+        LlamaContextHandle cached_context =
+            runtime.create_context(
                 cfg,
                 cached_n_seq_max,
                 true
             );
+        llama_context* cached_ctx = cached_context.get();
 
         validate_context_capacity(
             cached_ctx,
@@ -2621,8 +2337,7 @@ int main(int argc, char** argv) {
 
             RunResult baseline =
                 run_split_seq_baseline(
-                    model,
-                    vocab,
+                    runtime,
                     cfg,
                     prefix.prefix_tokens,
                     query.query_tokens
@@ -2686,10 +2401,6 @@ int main(int argc, char** argv) {
 
         std::cout << "[final correctness] all_match="
                   << (all_match ? "true" : "false") << "\n";
-
-        llama_free(cached_ctx);
-        llama_model_free(model);
-        llama_backend_free();
 
         return all_match ? 0 : 2;
 

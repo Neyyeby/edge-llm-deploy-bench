@@ -91,3 +91,18 @@ Probe 原始退出码为 2（诊断脚本按设计归一为 0），结果继续�
 R1_vs_R2A_tokens_match  = true
 R2_vs_R3_tokens_match   = true
 ```
+
+## 第二批 Runtime/Sampler 抽取回归
+
+第二批重构前 HEAD 为 `cd283ee`。重构前后再次执行本文相同的 configure、build、`--help`、Exact Smoke 和 Partial KV Smoke 命令，产物分别记录在 `/tmp/prefix_cache_{exact,partial}_batch2_{before,after}.{csv,log}`。
+
+比较结果：
+
+- `--help` 使用 `cmp` 比较完全一致；CSV header 逐字节一致。
+- Exact/Partial 均为 6 个请求和 6 个 CSV 数据行。
+- Exact lookup、eviction、match 和 `all_match=true` 与第一批一致。
+- Partial match 仍为 `true,false,false,true,true,true`，`all_match=false`。
+- Partial step 2/3 首 token mismatch 仍为 `18493→16` 和 `86119→16`。
+- CSV 中 workload 顺序、prefix/query token 数、match 类型、cache/worker/source/target sequence ID、matched/unmatched token 数、`worker_pos_max_after_copy`、`cache_pos_max_after_worker_remove`、生成 token 数全部一致。
+- Context 输出中的 `actual_n_ctx=4096`、`actual_n_ctx_seq=4096`、`actual_n_seq_max=3`、required capacity 和 `require_unified=1` 全部一致。
+- 差异仅为模型加载、prefill、copy、decode 等计时噪声。
