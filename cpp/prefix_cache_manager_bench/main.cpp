@@ -10,11 +10,12 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
-#include <vector>
-#include <random>
 #include <cctype>
+#include <optional>
+#include <random>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace {
 
@@ -538,6 +539,25 @@ std::vector<llama_token> slice_prefix (
     );
 }
 
+std::vector<llama_token> slice_token_suffix(
+    const std::vector<llama_token>& tokens,
+    int begin
+) {
+    if (
+        begin < 0 
+        || begin > static_cast<int>(tokens.size())
+    ) {
+        throw std::runtime_error(
+            "invalid token suffix begin"
+        );
+    }
+
+    return std::vector<llama_token>(
+        tokens.begin() + begin,
+        tokens.end()
+    );
+}
+
 PrefixWorkloadItem make_prefix_item(
     const std::string& name,
     const std::vector<llama_token>& tokens,
@@ -978,14 +998,15 @@ wrap_prefix_sequence_as_requests(
 llama_context* create_context(
     llama_model* model,
     const Config& cfg,
-    uint32_t n_seq_max
+    uint32_t n_seq_max,
+    bool kv_unified
 ) {
     if (n_seq_max == 0) {
         throw std::runtime_error("n_seq_max must be positive");
     }
 
     llama_context_params ctx_params = llama_context_default_params();
-    
+
     ctx_params.n_ctx = static_cast<uint32_t>(cfg.n_ctx);
     ctx_params.n_batch = static_cast<uint32_t>(cfg.n_batch);
     ctx_params.n_ubatch = static_cast<uint32_t>(cfg.n_ubatch);
@@ -994,17 +1015,21 @@ llama_context* create_context(
     // worker seq id: max_cache_entries
     ctx_params.n_seq_max = n_seq_max;
 
+    // Partial KV reuse requires all logical sequences to share one KV stream.
+    // Otherwise a range-based seq_cp becomes a cross-stream buffer copy and
+    // llama.cpp only permits a full-buffer copy in that path.
+    ctx_params.kv_unified = kv_unified;
+
     ctx_params.n_threads = cfg.n_threads;
     ctx_params.n_threads_batch = cfg.n_threads;
     ctx_params.no_perf = false;
 
     llama_context* ctx = llama_init_from_model(model, ctx_params);
-    if(!ctx) {
+    if (!ctx) {
         throw std::runtime_error("failed to create llama context");
     }
 
     return ctx;
-
 }
 
 void clear_seq(llama_context* ctx, llama_seq_id seq_id) {
@@ -1259,12 +1284,21 @@ struct ContextCapacityPlan {
     int n_predict = 0;
     int safety_tokens = 0;
 
+    // 单个 cache sequence 至少要能容纳最长 prefix。
     int required_cache_seq_tokens = 0;
+
+    // admission reject 时，worker 可能独立计算完整 prefix + query + decode。
     int required_worker_seq_tokens = 0;
+
+    // PrefixCacheManager 允许保留的逻辑 cache token 总量。
+    int64_t required_cache_budget_tokens = 0;
+
+    // Unified KV 下的保守总容量：cache budget + worker headroom。
+    int64_t required_total_ctx_tokens = 0;
 
     uint32_t cached_n_seq_max = 0;
 
-    // 只是启动前估算值，最终必须查询真实 context。
+    // 启动前估算值；创建 context 后仍需查询真实容量。
     int64_t estimated_min_cached_ctx = 0;
 };
 
@@ -1311,7 +1345,8 @@ void validate_workload_batch_capacity(
 ContextCapacityPlan make_context_capacity_plan(
     const Config& cfg,
     const std::vector<PrefixWorkloadItem>& prefixes,
-    const std::vector<QueryWorkloadItem>& queries
+    const std::vector<QueryWorkloadItem>& queries,
+    const CacheBudgetPlan& budget_plan
 ) {
     if (prefixes.empty() || queries.empty()) {
         throw std::runtime_error(
@@ -1349,12 +1384,18 @@ ContextCapacityPlan make_context_capacity_plan(
         + plan.n_predict
         + plan.safety_tokens;
 
+    plan.required_cache_budget_tokens =
+        static_cast<int64_t>(budget_plan.effective_max_cache_tokens);
+
+    plan.required_total_ctx_tokens =
+        plan.required_cache_budget_tokens
+        + static_cast<int64_t>(plan.required_worker_seq_tokens);
+
     plan.cached_n_seq_max =
         static_cast<uint32_t>(cfg.max_cache_entries + 1);
 
     plan.estimated_min_cached_ctx =
-        static_cast<int64_t>(plan.required_worker_seq_tokens)
-        * static_cast<int64_t>(plan.cached_n_seq_max);
+        plan.required_total_ctx_tokens;
 
     return plan;
 }
@@ -1366,50 +1407,85 @@ ContextCapacityPlan make_context_capacity_plan(
 void validate_context_capacity(
     const llama_context* ctx,
     const ContextCapacityPlan& plan,
-    const std::string& context_name
+    const std::string& context_name,
+    bool require_unified
 ) {
     const uint32_t actual_n_ctx = llama_n_ctx(ctx);
-
     const uint32_t actual_n_ctx_seq = llama_n_ctx_seq(ctx);
-
     const uint32_t actual_n_seq_max = llama_n_seq_max(ctx);
 
     std::cout
         << "============================================================\n"
         << " Context Capacity: " << context_name << "\n"
         << "============================================================\n"
-        << "actual_n_ctx             = "
+        << "actual_n_ctx                 = "
         << actual_n_ctx << "\n"
-        << "actual_n_ctx_seq         = "
+        << "actual_n_ctx_seq             = "
         << actual_n_ctx_seq << "\n"
-        << "actual_n_seq_max         = "
+        << "actual_n_seq_max             = "
         << actual_n_seq_max << "\n"
-        << "required_cache_seq       = "
+        << "required_cache_seq           = "
         << plan.required_cache_seq_tokens << "\n"
-        << "required_worker_seq      = "
+        << "required_worker_seq          = "
         << plan.required_worker_seq_tokens << "\n"
-        << "estimated_min_cached_ctx = "
+        << "required_cache_budget        = "
+        << plan.required_cache_budget_tokens << "\n"
+        << "required_total_ctx           = "
+        << plan.required_total_ctx_tokens << "\n"
+        << "required_n_seq_max           = "
+        << plan.cached_n_seq_max << "\n"
+        << "require_unified              = "
+        << (require_unified ? 1 : 0) << "\n"
+        << "estimated_min_cached_ctx     = "
         << plan.estimated_min_cached_ctx << "\n"
         << "============================================================\n";
 
-    const int required_tokens = plan.required_worker_seq_tokens;
-
-    if (static_cast<int>(actual_n_ctx_seq) < required_tokens) {
-        std::ostringstream oss;
-
-        oss
-            << context_name
-            << " per-sequence context is too small: "
-            << "actual_n_ctx_seq="
-            << actual_n_ctx_seq
-            << ", required="
-            << required_tokens
-            << ". Increase --ctx or reduce "
-            << "max prefix length / n_predict / "
-            << "worker safety tokens.";
-
+    if (actual_n_seq_max < plan.cached_n_seq_max) {
         throw std::runtime_error(
-            oss.str()
+            context_name
+            + " n_seq_max is too small: actual="
+            + std::to_string(actual_n_seq_max)
+            + ", required="
+            + std::to_string(plan.cached_n_seq_max)
+        );
+    }
+
+    if (require_unified && actual_n_ctx_seq != actual_n_ctx) {
+        throw std::runtime_error(
+            context_name
+            + " is not using unified KV cache: actual_n_ctx="
+            + std::to_string(actual_n_ctx)
+            + ", actual_n_ctx_seq="
+            + std::to_string(actual_n_ctx_seq)
+            + ". Set ctx_params.kv_unified=true for the cached context."
+        );
+    }
+
+    if (
+        static_cast<int64_t>(actual_n_ctx)
+        < plan.required_total_ctx_tokens
+    ) {
+        throw std::runtime_error(
+            context_name
+            + " total KV capacity is too small: actual_n_ctx="
+            + std::to_string(actual_n_ctx)
+            + ", required_total_ctx_tokens="
+            + std::to_string(plan.required_total_ctx_tokens)
+            + ". Increase --ctx or reduce --max-cache-tokens, "
+              "prefix length, n_predict, or worker safety tokens."
+        );
+    }
+
+    if (
+        static_cast<int>(actual_n_ctx_seq)
+        < plan.required_worker_seq_tokens
+    ) {
+        throw std::runtime_error(
+            context_name
+            + " per-sequence context is too small: actual_n_ctx_seq="
+            + std::to_string(actual_n_ctx_seq)
+            + ", required_worker_seq_tokens="
+            + std::to_string(plan.required_worker_seq_tokens)
         );
     }
 }
@@ -1420,6 +1496,7 @@ void validate_context_capacity(
 
 struct PrefixCacheEntry {
     std::string  prefix_hash;
+    std::vector<llama_token> prefix_tokens;
 
     llama_seq_id cache_seq_id = -1;
 
@@ -1427,6 +1504,8 @@ struct PrefixCacheEntry {
     llama_pos cache_pos_max = -1;
 
     int hit_count = 0;
+    int partial_hit_count = 0;
+
     int64_t last_used_step = 0;
 
     double build_ms = 0.0;
@@ -1438,10 +1517,17 @@ struct PrefixCacheStats {
     int requests = 0;
     int hits = 0;
     int misses = 0;
+
+    int full_hits = 0;
+    int partial_hits = 0;
+    int complete_misses = 0;
+
+    int partial_promotions = 0;
+
     int inserts = 0;
     int evictions = 0;
-
     int admission_rejects = 0;
+
     int64_t evicted_tokens = 0;
     int64_t peak_cached_tokens = 0;
 };
@@ -1454,11 +1540,48 @@ struct EvictedCacheRecord {
     int prefix_len = 0;
 };
 
-struct PrefixAccessResult {
-    bool hit = false;
-    bool admitted = false;
+enum class PrefixMatchType {
+    Miss,
+    PartialHit,
+    FullHit,
+};
 
-    std::string prefix_hash;
+std::string prefix_match_type_to_string(
+    PrefixMatchType type
+) {
+    switch (type) {
+        case PrefixMatchType::Miss:
+            return "miss";
+
+        case PrefixMatchType::PartialHit:
+            return "partial_hit";
+
+        case PrefixMatchType::FullHit:
+            return "full_hit";
+    }
+
+    throw std::runtime_error(
+        "unknown PrefixMatchType"
+    );
+}
+
+struct PrefixMatchResult {
+    PrefixMatchType match_type =
+        PrefixMatchType::Miss;
+
+    std::string matched_prefix_hash;
+
+    llama_seq_id matched_cache_seq_id = -1;
+
+    int matched_tokens = 0;
+
+    int requested_prefix_tokens = 0;
+
+    double reuse_ratio = 0.0;
+};
+
+struct PrefixInsertReservation {
+    bool admitted = false;
 
     llama_seq_id cache_seq_id = -1;
 
@@ -1468,6 +1591,27 @@ struct PrefixAccessResult {
     int64_t cached_tokens_after = 0;
 };
 
+
+// ============================================================
+// Common Prefix length Compute
+// ============================================================
+
+int common_prefix_length(
+    const std::vector<llama_token>& lhs,
+    const std::vector<llama_token>& rhs
+) {
+    const size_t limit = std::min(lhs.size(), rhs.size());
+    size_t matched = 0;
+    
+    while(
+        matched < limit
+        && lhs[matched] == rhs[matched]
+    ) {
+        ++ matched;
+    }
+
+    return static_cast<int>(matched);
+}
 
 // ============================================================
 // PrefixCacheManager
@@ -1524,113 +1668,413 @@ public:
         return entries_.find(prefix_hash) != entries_.end();
     }
 
-    PrefixAccessResult access_or_insert(
-        const std::string& prefix_hash,
-        int prefix_len
-    ) {
-        if (prefix_len <= 0) {
-            throw std::runtime_error(
-                "prefix_len must be positive"
-            );
+    PrefixMatchResult find_longest_match(
+        const std::vector<llama_token>& request_tokens
+    ) const {
+        PrefixMatchResult result;
+
+        result.requested_prefix_tokens =
+            static_cast<int>(request_tokens.size());
+
+        if (request_tokens.empty()) {
+            return result;
         }
 
-        ++global_step_;
-        ++stats_.requests;
+        const PrefixCacheEntry* best_entry = nullptr;
 
-        PrefixAccessResult result;
-        result.prefix_hash = prefix_hash;
-        result.cached_tokens_before = cached_tokens_;
+        int best_matched_tokens = 0;
 
-        // ----------------------------------------------------
-        // 1. Exact cache hit
-        // ----------------------------------------------------
-        auto it = entries_.find(prefix_hash);
-        if (it != entries_.end()) {
-            PrefixCacheEntry& entry = it->second;
+        for (const auto& item : entries_) {
+            const PrefixCacheEntry& entry = item.second;
 
             if (!entry.ready) {
-                throw std::runtime_error(
-                    "cache entry exists but is not ready: " +
-                    prefix_hash
-                );
+                continue;
             }
 
-            ++stats_.hits;
-            ++entry.hit_count;
-            entry.last_used_step = global_step_;
+            const int matched_tokens =
+                common_prefix_length(
+                    entry.prefix_tokens,
+                    request_tokens
+                );
 
-            result.hit = true;
-            result.admitted = true;
-            result.cache_seq_id = entry.cache_seq_id;
-            result.cached_tokens_after = cached_tokens_;
+            bool choose_entry = false;
+
+            if (matched_tokens > best_matched_tokens) {
+                choose_entry = true;
+            } else if (
+                matched_tokens == best_matched_tokens
+                && matched_tokens > 0
+                && best_entry != nullptr
+            ) {
+                // LCP 长度相同时优先选择最近使用的 Entry。
+                if (entry.last_used_step > best_entry->last_used_step) {
+                    choose_entry = true;
+                } else if (
+                    entry.last_used_step
+                        == best_entry->last_used_step
+                    && entry.cache_seq_id
+                        < best_entry->cache_seq_id
+                ) {
+                    choose_entry = true;
+                }
+            }
+
+            if (choose_entry) {
+                best_matched_tokens = matched_tokens;
+                best_entry = &entry;
+            }
+        }
+
+        if (best_entry == nullptr || best_matched_tokens == 0) {
+            result.match_type = PrefixMatchType::Miss;
 
             return result;
         }
 
-        // ----------------------------------------------------
-        // 2. Cache miss
-        // ----------------------------------------------------
+        result.matched_prefix_hash = best_entry->prefix_hash;
+
+        result.matched_cache_seq_id = best_entry->cache_seq_id;
+
+        result.matched_tokens = best_matched_tokens;
+
+        result.reuse_ratio =
+            static_cast<double>(best_matched_tokens)
+            / static_cast<double>(request_tokens.size());
+
+        if (best_matched_tokens == static_cast<int>(request_tokens.size())) {
+            result.match_type =
+                PrefixMatchType::FullHit;
+        } else {
+            result.match_type =
+                PrefixMatchType::PartialHit;
+        }
+
+        return result;
+    }
+
+    void begin_request() {
+        ++global_step_;
+        ++stats_.requests;
+    }
+
+    void record_full_hit(
+        const std::string& source_hash
+    ) {
+        auto it = entries_.find(source_hash);
+
+        if (it == entries_.end()) {
+            throw std::runtime_error(
+                "record_full_hit source entry not found"
+            );
+        }
+
+        PrefixCacheEntry& entry = it->second;
+
+        if (!entry.ready) {
+            throw std::runtime_error(
+                "record_full_hit source entry is not ready"
+            );
+        }
+
+        ++stats_.hits;
+        ++stats_.full_hits;
+
+        ++entry.hit_count;
+        entry.last_used_step = global_step_;
+    }
+
+    void record_partial_hit(
+        const std::string& source_hash
+    ) {
+        auto it = entries_.find(source_hash);
+
+        if (it == entries_.end()) {
+            throw std::runtime_error(
+                "record_partial_hit source entry not found"
+            );
+        }
+
+        PrefixCacheEntry& entry = it->second;
+
+        if (!entry.ready) {
+            throw std::runtime_error(
+                "record_partial_hit source entry is not ready"
+            );
+        }
+
         ++stats_.misses;
+        ++stats_.partial_hits;
+        ++stats_.partial_promotions;
+
+        ++entry.partial_hit_count;
+        entry.last_used_step = global_step_;
+    }
+
+    void record_complete_miss() {
+        ++stats_.misses;
+        ++stats_.complete_misses;
+    }
+
+private:
+    std::optional<std::vector<std::string>>
+    plan_evictions_for_insert(
+        int prefix_len,
+        llama_seq_id protected_seq_id
+    ) const {
+        int projected_entries = static_cast<int>(entries_.size());
+
+        int64_t projected_tokens = cached_tokens_;
+
+        std::vector<EvictionCandidate> candidates;
+
+        candidates.reserve(entries_.size());
+
+        for (const auto& item : entries_) {
+            const PrefixCacheEntry& entry = item.second;
+
+            if (!entry.ready) {
+                continue;
+            }
+
+            if (entry.cache_seq_id == protected_seq_id) {
+                continue;
+            }
+
+            EvictionCandidate candidate;
+
+            candidate.prefix_hash = entry.prefix_hash;
+
+            candidate.cache_seq_id = entry.cache_seq_id;
+
+            candidate.prefix_len = entry.prefix_len;
+
+            candidate.last_used_step = entry.last_used_step;
+
+            candidates.push_back(std::move(candidate));
+        }
+
+        std::sort(candidates.begin(), candidates.end(),
+        [](
+                const EvictionCandidate& lhs,
+                const EvictionCandidate& rhs
+            ) {
+                if (
+                    lhs.last_used_step
+                    != rhs.last_used_step
+                ) {
+                    return (
+                        lhs.last_used_step
+                        < rhs.last_used_step
+                    );
+                }
+
+                return (
+                    lhs.cache_seq_id
+                    < rhs.cache_seq_id
+                );
+            }
+        );
+
+        std::vector<std::string> victim_hashes;
+
+        size_t candidate_index = 0;
+
+        while (
+            projected_entries >= max_cache_entries_
+            ||
+            projected_tokens + static_cast<int64_t>(prefix_len)
+                > max_cache_tokens_
+        ) {
+            if (candidate_index >= candidates.size()) {
+
+                return std::nullopt;
+            }
+
+            const EvictionCandidate& victim =
+                candidates[candidate_index++];
+
+            victim_hashes.push_back(victim.prefix_hash);
+
+            --projected_entries;
+
+            projected_tokens -=
+                static_cast<int64_t>(victim.prefix_len);
+        }
+
+        return victim_hashes;
+    }
+
+    EvictedCacheRecord evict_entry_by_hash(const std::string& prefix_hash) {
+        auto it = entries_.find(prefix_hash);
+
+        if (it == entries_.end()) {
+            throw std::runtime_error(
+                "eviction victim not found: "
+                + prefix_hash
+            );
+        }
+
+        const PrefixCacheEntry& entry = it->second;
+
+        if (!entry.ready) {
+            throw std::runtime_error(
+                "cannot evict an unready entry"
+            );
+        }
+
+        EvictedCacheRecord victim;
+
+        victim.prefix_hash = entry.prefix_hash;
+
+        victim.cache_seq_id = entry.cache_seq_id;
+
+        victim.prefix_len = entry.prefix_len;
+
+        cached_tokens_ -= static_cast<int64_t>(entry.prefix_len);
+
+        if (cached_tokens_ < 0) {
+            throw std::runtime_error(
+                "cached_tokens became negative"
+            );
+        }
+
+        release_cache_seq_id(entry.cache_seq_id);
+
+        entries_.erase(it);
+
+        ++stats_.evictions;
+
+        stats_.evicted_tokens += static_cast<int64_t>(victim.prefix_len);
+
+        return victim;
+    }
+
+
+public:
+    PrefixInsertReservation reserve_entry(
+        const std::string& prefix_hash,
+        const std::vector<llama_token>& prefix_tokens,
+        llama_seq_id protected_seq_id = -1
+    ) {
+        if (prefix_tokens.empty()) {
+            throw std::runtime_error(
+                "cannot reserve an empty prefix"
+            );
+        }
+
+        const int prefix_len =
+            static_cast<int>(prefix_tokens.size());
+
+        PrefixInsertReservation result;
+
+        result.cached_tokens_before = cached_tokens_;
+
+        auto existing_it =
+            entries_.find(prefix_hash);
+
+        if (existing_it != entries_.end()) {
+            if (
+                existing_it->second.prefix_tokens
+                != prefix_tokens
+            ) {
+                throw std::runtime_error(
+                    "prefix hash collision detected: "
+                    + prefix_hash
+                );
+            }
+
+            throw std::runtime_error(
+                "reserve_entry called for an existing prefix"
+            );
+        }
 
         if (static_cast<int64_t>(prefix_len) > max_cache_tokens_) {
             ++stats_.admission_rejects;
 
-            result.hit = false;
             result.admitted = false;
             result.cached_tokens_after = cached_tokens_;
 
             return result;
         }
 
-        // ----------------------------------------------------
-        // 3. 同时满足 entry 和 token 两类容量限制
-        // ----------------------------------------------------
-        while (
-            static_cast<int>(entries_.size()) >= max_cache_entries_ ||
-            cached_tokens_ + static_cast<int64_t>(prefix_len) > max_cache_tokens_
+        const auto planned_victims =
+            plan_evictions_for_insert(
+                prefix_len,
+                protected_seq_id
+            );
+
+        if (!planned_victims.has_value()) {
+            ++stats_.admission_rejects;
+
+            result.admitted = false;
+            result.cached_tokens_after = cached_tokens_;
+
+            return result;
+        }
+
+        for (
+            const std::string& victim_hash : planned_victims.value()
         ) {
             result.evicted_entries.push_back(
-                evict_lru()
+                evict_entry_by_hash(victim_hash)
             );
         }
 
-        // ----------------------------------------------------
-        // 4. 为新 prefix 预留一个 cache seq_id
-        // ----------------------------------------------------
         const llama_seq_id seq_id = allocate_cache_seq_id();
 
         PrefixCacheEntry entry;
+
         entry.prefix_hash = prefix_hash;
+
+        entry.prefix_tokens = prefix_tokens;
+
         entry.cache_seq_id = seq_id;
+
         entry.prefix_len = prefix_len;
+
         entry.cache_pos_max = static_cast<llama_pos>(prefix_len - 1);
+
         entry.hit_count = 0;
+        entry.partial_hit_count = 0;
+
         entry.last_used_step = global_step_;
+
         entry.build_ms = 0.0;
         entry.ready = false;
 
-        entries_[prefix_hash] = entry;
+        entries_[prefix_hash] = std::move(entry);
 
-        cached_tokens_ += static_cast<int64_t>(prefix_len);
-        stats_.peak_cached_tokens = std::max(stats_.peak_cached_tokens,cached_tokens_);
+        cached_tokens_ +=
+            static_cast<int64_t>(prefix_len);
 
-        result.hit = false;
+        stats_.peak_cached_tokens =
+            std::max(
+                stats_.peak_cached_tokens,
+                cached_tokens_
+            );
+
         result.admitted = true;
         result.cache_seq_id = seq_id;
+
         result.cached_tokens_after = cached_tokens_;
+
         return result;
     }
 
     void update_after_build(
         const std::string& prefix_hash,
+        const std::vector<llama_token>& prefix_tokens,
         double build_ms,
         llama_pos cache_pos_max
     ) {
         auto it = entries_.find(prefix_hash);
+
         if (it == entries_.end()) {
-            throw std::runtime_error("update_after_build found no entry");
+            throw std::runtime_error(
+                "update_after_build found no entry"
+            );
         }
-        
+
         PrefixCacheEntry& entry = it->second;
 
         if (entry.ready) {
@@ -1639,8 +2083,26 @@ public:
             );
         }
 
+        if (entry.prefix_tokens != prefix_tokens) {
+            throw std::runtime_error(
+                "cache entry token mismatch "
+                "during update_after_build"
+            );
+        }
+
+        const llama_pos expected_pos_max =
+            static_cast<llama_pos>(prefix_tokens.size() - 1);
+
+        if (cache_pos_max != expected_pos_max) {
+            throw std::runtime_error(
+                "unexpected cache position "
+                "during update_after_build"
+            );
+        }
+
         entry.build_ms = build_ms;
         entry.cache_pos_max = cache_pos_max;
+
         entry.ready = true;
 
         ++stats_.inserts;
@@ -1722,6 +2184,7 @@ public:
     }
 
 private:
+
     llama_seq_id allocate_cache_seq_id() {
         if (free_cache_seq_ids_.empty()) {
             throw std::runtime_error("no free cache seq id available");
@@ -1739,54 +2202,6 @@ private:
         free_cache_seq_ids_.push_back(seq_id);
     }
 
-    EvictedCacheRecord evict_lru() {
-        if (entries_.empty()) {
-            throw std::runtime_error("cannot evict from empty cache");
-        }
-
-        auto victim_it = entries_.end();
-
-        for (auto it = entries_.begin(); it != entries_.end(); ++it) {
-            if(!it->second.ready) {
-                continue;
-            }
-
-            if (victim_it == entries_.end() || 
-                it->second.last_used_step < victim_it->second.last_used_step
-            ) {
-                victim_it = it;
-            }
-        }
-
-        if (victim_it == entries_.end()) {
-            throw std::runtime_error(
-                "no ready cache entry is available for eviction"
-            );
-        }
-
-        EvictedCacheRecord victim;
-        victim.prefix_hash = victim_it->first;
-        victim.cache_seq_id = victim_it->second.cache_seq_id;
-        victim.prefix_len = victim_it->second.prefix_len;
-
-        cached_tokens_ -= static_cast<int64_t>(victim.prefix_len);
-
-        if (cached_tokens_ < 0) {
-            throw std::runtime_error(
-                "cached_tokens became negative during eviction"
-            );
-        }
-
-        release_cache_seq_id(victim.cache_seq_id);
-
-        entries_.erase(victim_it);
-
-        ++stats_.evictions;
-        stats_.evicted_tokens += static_cast<int64_t>(victim.prefix_len);
-
-        return victim;
-    }
-
 private:
     int max_cache_entries_ = 0;
     int64_t max_cache_tokens_ = 0;
@@ -1801,6 +2216,15 @@ private:
     std::vector<llama_seq_id> free_cache_seq_ids_;
 
     PrefixCacheStats stats_;
+
+    struct EvictionCandidate {
+        std::string prefix_hash;
+
+        llama_seq_id cache_seq_id = -1;
+
+        int prefix_len = 0;
+        int64_t last_used_step = 0;
+    };
 };
 
 // ============================================================
@@ -1815,7 +2239,12 @@ RunResult run_split_seq_baseline(
     const std::vector<llama_token>& query_tokens
 ) {
     constexpr llama_seq_id kBaselineSeqid = 0;
-    llama_context* ctx = create_context(model, cfg, 1);
+    llama_context* ctx = create_context(
+        model,
+        cfg,
+        1,
+        false
+    );
 
     const uint32_t actual_n_ctx_seq = llama_n_ctx_seq(ctx);
 
@@ -1874,6 +2303,134 @@ RunResult run_split_seq_baseline(
 }
 
 // ============================================================
+// Copy Prefix Range And Validate 
+// ============================================================
+
+void validate_source_prefix_range(
+    llama_memory_t mem,
+    llama_seq_id source_seq_id,
+    int matched_tokens
+) {
+    if (matched_tokens <= 0) {
+        throw std::runtime_error(
+            "matched_tokens must be positive"
+        );
+    }
+
+    const llama_pos pos_min =
+        llama_memory_seq_pos_min(
+            mem,
+            source_seq_id
+        );
+
+    const llama_pos pos_max =
+        llama_memory_seq_pos_max(
+            mem,
+            source_seq_id
+        );
+
+    const llama_pos required_max =
+        static_cast<llama_pos>(matched_tokens - 1);
+
+    if (pos_min != 0 || pos_max < required_max) {
+        throw std::runtime_error(
+            "source cache does not contain "
+            "the required prefix range: "
+            "seq=" + std::to_string(
+                source_seq_id
+            )
+            + ", pos_min="
+            + std::to_string(pos_min)
+            + ", pos_max="
+            + std::to_string(pos_max)
+            + ", required_max="
+            + std::to_string(required_max)
+        );
+    }
+}
+
+void validate_exact_seq_prefix(
+    llama_memory_t mem,
+    llama_seq_id seq_id,
+    int expected_tokens,
+    const std::string& label
+) {
+    if (expected_tokens <= 0) {
+        throw std::runtime_error(
+            label
+            + ": expected_tokens must be positive"
+        );
+    }
+
+    const llama_pos pos_min =
+        llama_memory_seq_pos_min(
+            mem,
+            seq_id
+        );
+
+    const llama_pos pos_max =
+        llama_memory_seq_pos_max(
+            mem,
+            seq_id
+        );
+
+    const llama_pos expected_pos_max =
+        static_cast<llama_pos>(expected_tokens - 1);
+
+    if (pos_min != 0 || pos_max != expected_pos_max) {
+        throw std::runtime_error(
+            label
+            + ": unexpected sequence range: "
+            "seq=" + std::to_string(seq_id)
+            + ", pos_min="
+            + std::to_string(pos_min)
+            + ", pos_max="
+            + std::to_string(pos_max)
+            + ", expected_pos_max="
+            + std::to_string(
+                expected_pos_max
+            )
+        );
+    }
+}
+
+double copy_prefix_range(
+    llama_memory_t mem,
+    llama_seq_id source_seq_id,
+    llama_seq_id target_seq_id,
+    int prefix_tokens,
+    const std::string& label
+) {
+    validate_source_prefix_range(
+        mem,
+        source_seq_id,
+        prefix_tokens
+    );
+
+    Timer timer;
+
+    llama_memory_seq_cp(
+        mem,
+        source_seq_id,
+        target_seq_id,
+        0,
+        static_cast<llama_pos>(prefix_tokens)
+    );
+
+    const double copy_ms = timer.elapsed_ms();
+
+    validate_exact_seq_prefix(
+        mem,
+        target_seq_id,
+        prefix_tokens,
+        label
+    );
+
+    return copy_ms;
+}
+
+
+// ============================================================
 // Cached Request
 // ============================================================
 
@@ -1922,6 +2479,32 @@ struct CachedRequestResult {
 
     DecodeResult decode;
     std::string output_text;
+
+    PrefixMatchType lookup_match_type = PrefixMatchType::Miss;
+
+    PrefixMatchType applied_match_type = PrefixMatchType::Miss;
+
+    bool full_hit = false;
+    bool partial_hit = false;
+    bool complete_miss = false;
+    bool any_reuse = false;
+
+    bool partial_reuse_applied = false;
+    bool partial_promoted = false;
+
+    llama_seq_id source_cache_seq_id = -1;
+    llama_seq_id target_cache_seq_id = -1;
+
+    int matched_prefix_tokens = 0;
+    int unmatched_prefix_tokens = 0;
+
+    double prefix_reuse_ratio = 0.0;
+
+    // source cache_seq -> new cache_seq
+    double partial_source_copy_ms = 0.0;
+
+    // 只计算未匹配 Prefix suffix
+    double unmatched_prefix_eval_ms = 0.0;
 };
 
 CachedRequestResult run_cached_request(
@@ -1940,287 +2523,355 @@ CachedRequestResult run_cached_request(
     result.prefix_hash = prefix.prefix_hash;
     result.worker_seq_id = manager.worker_seq_id();
 
+    // Full hit 不经过 reserve_entry，因此必须在统一入口记录容量快照。
+    result.cached_tokens_before = manager.cached_tokens();
+    result.cached_tokens_after = manager.cached_tokens();
+
     // 每次请求开始前先清理 worker。
     clear_seq(ctx, result.worker_seq_id);
 
-    PrefixAccessResult access =
-        manager.access_or_insert(
-            prefix.prefix_hash,
-            static_cast<int>(
-                prefix.prefix_tokens.size()
-            )
+    manager.begin_request();
+
+    const PrefixMatchResult lookup =
+        manager.find_longest_match(
+            prefix.prefix_tokens
         );
 
-    result.hit = access.hit;
-    result.admitted = access.admitted;
-    result.admission_rejected = !access.admitted;
+    // 调试输出：LCP 查找结果
+    std::cout
+        << "[lcp lookup]"
+        << " request=" << prefix.prefix_name
+        << " type="
+        << prefix_match_type_to_string(
+            lookup.match_type
+        )
+        << " matched_tokens="
+        << lookup.matched_tokens
+        << " request_tokens="
+        << lookup.requested_prefix_tokens
+        << " reuse_ratio="
+        << lookup.reuse_ratio
+        << " source_seq="
+        << lookup.matched_cache_seq_id
+        << "\n";
 
-    result.cache_seq_id = access.cache_seq_id;
+    result.lookup_match_type = lookup.match_type;
+    result.matched_prefix_tokens = lookup.matched_tokens;
+    result.unmatched_prefix_tokens =
+        static_cast<int>(prefix.prefix_tokens.size()) - lookup.matched_tokens;
+    result.prefix_reuse_ratio = lookup.reuse_ratio;
+    result.source_cache_seq_id = lookup.matched_cache_seq_id;
 
-    result.cached_tokens_before = access.cached_tokens_before;
+    // ================================================
+    // Full Hit / Partial Hit / Complete Miss 分支
+    // ================================================
+    llama_seq_id serving_cache_seq_id = -1;
 
-    result.cached_tokens_after = access.cached_tokens_after;
+    if (lookup.match_type == PrefixMatchType::FullHit) {
+        result.applied_match_type = PrefixMatchType::FullHit;
+        result.full_hit = true;
+        result.hit = true;
+        result.partial_hit = false;
+        result.complete_miss = false;
+        result.any_reuse = true;
 
-    // --------------------------------------------------------
-    // 1. 清理被 LRU 淘汰 entry 的真实 KV
-    // --------------------------------------------------------
-    result.evicted_count =static_cast<int>(access.evicted_entries.size());
+        manager.record_full_hit(lookup.matched_prefix_hash);
 
-    result.evicted = result.evicted_count > 0;
+        serving_cache_seq_id = lookup.matched_cache_seq_id;
+        result.cache_seq_id = serving_cache_seq_id;
+    } else {
+        const bool has_partial_source =
+            lookup.match_type == PrefixMatchType::PartialHit;
 
-    std::ostringstream evicted_hashes;
+        const llama_seq_id protected_seq_id =
+            has_partial_source ? lookup.matched_cache_seq_id : -1;
 
-    for (
-        size_t i = 0;
-        i < access.evicted_entries.size();
-        ++i
-    ) {
-        const EvictedCacheRecord& victim =
-            access.evicted_entries[i];
-
-        clear_seq(
-            ctx,
-            victim.cache_seq_id
-        );
-
-        result.evicted_tokens += static_cast<int64_t>(victim.prefix_len);
-
-        if (i == 0) {
-            result.evicted_seq_id = victim.cache_seq_id;
-        } else {
-            evicted_hashes << ";";
-        }
-
-        evicted_hashes << victim.prefix_hash;
-    }
-
-    result.evicted_hash = evicted_hashes.str();
-
-    // --------------------------------------------------------
-    // 2. Admission reject：
-    //    不缓存 prefix，直接在 worker 上执行完整请求
-    // --------------------------------------------------------
-    if (!access.admitted) {
-        result.fallback_to_uncached = true;
-
-        EvalStats prefix_eval =
-            eval_tokens(
-                ctx,
+        PrefixInsertReservation reservation =
+            manager.reserve_entry(
+                prefix.prefix_hash,
                 prefix.prefix_tokens,
-                0,
-                result.worker_seq_id,
-                false
+                protected_seq_id
             );
 
-        result.fallback_prefix_eval_ms =
-            prefix_eval.eval_ms;
+        result.admitted = reservation.admitted;
+        result.admission_rejected = !reservation.admitted;
+        result.cached_tokens_before = reservation.cached_tokens_before;
+        result.cached_tokens_after = reservation.cached_tokens_after;
 
-        EvalStats query_eval =
-            eval_tokens(
-                ctx,
-                query.query_tokens,
-                static_cast<int>(
-                    prefix.prefix_tokens.size()
-                ),
-                result.worker_seq_id,
-                true
-            );
+        result.evicted_count =
+            static_cast<int>(reservation.evicted_entries.size());
+        result.evicted = result.evicted_count > 0;
 
-        result.query_eval_ms =
-            query_eval.eval_ms;
+        std::ostringstream evicted_hashes;
 
-        result.effective_prefill_ms =
-            prefix_eval.eval_ms
-            + query_eval.eval_ms;
+        for (size_t i = 0; i < reservation.evicted_entries.size(); ++i) {
+            const EvictedCacheRecord& victim = reservation.evicted_entries[i];
 
-        result.request_prefill_ms =
-            result.effective_prefill_ms;
+            clear_seq(ctx, victim.cache_seq_id);
 
-        result.decode =
-            decode_greedy(
-                ctx,
-                vocab,
-                static_cast<int>(
-                    prefix.prefix_tokens.size()
-                    + query.query_tokens.size()
-                ),
-                cfg.n_predict,
-                result.request_prefill_ms,
-                result.worker_seq_id
-            );
+            result.evicted_tokens += static_cast<int64_t>(victim.prefix_len);
 
-        result.output_text =
-            result.decode.text;
+            if (i > 0) {
+                evicted_hashes << ";";
+            }
 
-        Timer remove_timer;
+            evicted_hashes << victim.prefix_hash;
 
-        result.worker_remove_ok =
-            llama_memory_seq_rm(
-                mem,
-                result.worker_seq_id,
-                -1,
-                -1
-            );
-
-        result.worker_remove_ms = remove_timer.elapsed_ms();
-
-        if (!result.worker_remove_ok) {
-            throw std::runtime_error(
-                "failed to remove worker sequence after uncached fallback"
-            );
+            if (i == 0) {
+                result.evicted_seq_id = victim.cache_seq_id;
+            }
         }
 
-        result.peak_cached_tokens = manager.peak_cached_tokens();
+        result.evicted_hash = evicted_hashes.str();
 
-        return result;
-    }
+        // ------------------------------------------------
+        // 预留失败：走完整 fallback
+        // ------------------------------------------------
+        if (!reservation.admitted) {
+            manager.record_complete_miss();
 
-    // --------------------------------------------------------
-    // 3. Cache miss：
-    //    在分配到的 cache seq 上构建真实 prefix KV
-    // --------------------------------------------------------
-    if (!result.hit) {
-        clear_seq(
-            ctx,
-            result.cache_seq_id
-        );
+            result.applied_match_type = PrefixMatchType::Miss;
+            result.complete_miss = true;
+            result.fallback_to_uncached = true;
 
-        try {
             EvalStats prefix_eval =
                 eval_tokens(
                     ctx,
                     prefix.prefix_tokens,
                     0,
-                    result.cache_seq_id,
+                    result.worker_seq_id,
                     false
                 );
 
-            result.prefix_build_ms = prefix_eval.eval_ms;
+            result.fallback_prefix_eval_ms = prefix_eval.eval_ms;
 
-            result.cache_pos_max =
-                llama_memory_seq_pos_max(mem, result.cache_seq_id);
+            EvalStats query_eval =
+                eval_tokens(
+                    ctx,
+                    query.query_tokens,
+                    static_cast<int>(prefix.prefix_tokens.size()),
+                    result.worker_seq_id,
+                    true
+                );
 
-            const llama_pos expected_pos_max =
-                static_cast<llama_pos>(prefix.prefix_tokens.size() - 1);
+            result.query_eval_ms = query_eval.eval_ms;
 
-            if (result.cache_pos_max != expected_pos_max) {
+            result.effective_prefill_ms =
+                prefix_eval.eval_ms + query_eval.eval_ms;
+
+            result.request_prefill_ms = result.effective_prefill_ms;
+
+            result.decode =
+                decode_greedy(
+                    ctx,
+                    vocab,
+                    static_cast<int>(
+                        prefix.prefix_tokens.size() + query.query_tokens.size()
+                    ),
+                    cfg.n_predict,
+                    result.request_prefill_ms,
+                    result.worker_seq_id
+                );
+
+            result.output_text = result.decode.text;
+
+            Timer remove_timer;
+
+            result.worker_remove_ok =
+                llama_memory_seq_rm(
+                    mem,
+                    result.worker_seq_id,
+                    -1,
+                    -1
+                );
+
+            result.worker_remove_ms = remove_timer.elapsed_ms();
+
+            if (!result.worker_remove_ok) {
                 throw std::runtime_error(
-                    "unexpected cache pos max: got=" +
-                    std::to_string(
-                        result.cache_pos_max
-                    ) +
-                    ", expected=" +
-                    std::to_string(
-                        expected_pos_max
-                    )
+                    "failed to clear fallback worker"
                 );
             }
 
-            manager.update_after_build(
-                prefix.prefix_hash,
-                result.prefix_build_ms,
-                result.cache_pos_max
-            );
+            result.cached_tokens_after = manager.cached_tokens();
+            result.peak_cached_tokens = manager.peak_cached_tokens();
+
+            return result;
+        }
+
+        // ------------------------------------------------
+        // 获得 Target Cache Seq
+        // ------------------------------------------------
+        result.target_cache_seq_id = reservation.cache_seq_id;
+        serving_cache_seq_id = reservation.cache_seq_id;
+        result.cache_seq_id = serving_cache_seq_id;
+
+        clear_seq(ctx, serving_cache_seq_id);
+
+        // ------------------------------------------------
+        // 构建 prefix：Partial Hit 或 Complete Miss
+        // ------------------------------------------------
+        try {
+            if (has_partial_source) {
+                result.applied_match_type = PrefixMatchType::PartialHit;
+                result.partial_hit = true;
+                result.any_reuse = true;
+                result.partial_reuse_applied = true;
+
+                result.partial_source_copy_ms =
+                    copy_prefix_range(
+                        mem,
+                        lookup.matched_cache_seq_id,
+                        serving_cache_seq_id,
+                        lookup.matched_tokens,
+                        "partial source to target copy"
+                    );
+
+                const std::vector<llama_token> unmatched_tokens =
+                    slice_token_suffix(
+                        prefix.prefix_tokens,
+                        lookup.matched_tokens
+                    );
+
+                if (unmatched_tokens.empty()) {
+                    throw std::runtime_error(
+                        "partial hit produced empty suffix"
+                    );
+                }
+
+                EvalStats suffix_eval =
+                    eval_tokens(
+                        ctx,
+                        unmatched_tokens,
+                        lookup.matched_tokens,
+                        serving_cache_seq_id,
+                        false
+                    );
+
+                result.unmatched_prefix_eval_ms = suffix_eval.eval_ms;
+
+                result.prefix_build_ms =
+                    result.partial_source_copy_ms + result.unmatched_prefix_eval_ms;
+
+                validate_exact_seq_prefix(
+                    mem,
+                    serving_cache_seq_id,
+                    static_cast<int>(prefix.prefix_tokens.size()),
+                    "partial prefix build"
+                );
+
+                const llama_pos target_pos_max =
+                    llama_memory_seq_pos_max(mem, serving_cache_seq_id);
+
+                manager.update_after_build(
+                    prefix.prefix_hash,
+                    prefix.prefix_tokens,
+                    result.prefix_build_ms,
+                    target_pos_max
+                );
+
+                manager.record_partial_hit(lookup.matched_prefix_hash);
+
+                result.partial_promoted = true;
+            } else {
+                result.applied_match_type = PrefixMatchType::Miss;
+                result.complete_miss = true;
+
+                EvalStats prefix_eval =
+                    eval_tokens(
+                        ctx,
+                        prefix.prefix_tokens,
+                        0,
+                        serving_cache_seq_id,
+                        false
+                    );
+
+                result.prefix_build_ms = prefix_eval.eval_ms;
+
+                validate_exact_seq_prefix(
+                    mem,
+                    serving_cache_seq_id,
+                    static_cast<int>(prefix.prefix_tokens.size()),
+                    "complete prefix build"
+                );
+
+                const llama_pos target_pos_max =
+                    llama_memory_seq_pos_max(mem, serving_cache_seq_id);
+
+                manager.update_after_build(
+                    prefix.prefix_hash,
+                    prefix.prefix_tokens,
+                    result.prefix_build_ms,
+                    target_pos_max
+                );
+
+                manager.record_complete_miss();
+            }
         } catch (...) {
-            clear_seq(
-                ctx,
-                result.cache_seq_id
-            );
-
-            manager.rollback_insert(
-                prefix.prefix_hash
-            );
-
+            clear_seq(ctx, serving_cache_seq_id);
+            manager.rollback_insert(prefix.prefix_hash);
             throw;
         }
-    } else {
-        result.cache_pos_max =
-            llama_memory_seq_pos_max(
-                mem,
-                result.cache_seq_id
-            );
     }
 
-    // --------------------------------------------------------
-    // 4. cache_seq -> worker_seq
-    // --------------------------------------------------------
-    Timer copy_timer;
-
-    llama_memory_seq_cp(
-        mem,
-        result.cache_seq_id,
-        result.worker_seq_id,
-        -1,
-        -1
-    );
+    // ================================================
+    // Copy Prefix To Worker
+    // ================================================
+    const int request_prefix_tokens =
+        static_cast<int>(prefix.prefix_tokens.size());
 
     result.seq_copy_ms =
-        copy_timer.elapsed_ms();
+        copy_prefix_range(
+            mem,
+            serving_cache_seq_id,
+            result.worker_seq_id,
+            request_prefix_tokens,
+            "serving cache to worker copy"
+        );
 
     result.worker_pos_max_after_copy =
-        llama_memory_seq_pos_max(
-            mem,
-            result.worker_seq_id
-        );
+        llama_memory_seq_pos_max(mem, result.worker_seq_id);
 
-    const llama_pos expected_worker_pos_max =
-        static_cast<llama_pos>(
-            prefix.prefix_tokens.size() - 1
-        );
-
-    if (
-        result.worker_pos_max_after_copy
-        != expected_worker_pos_max
-    ) {
-        throw std::runtime_error(
-            "unexpected worker pos max after copy: got=" +
-            std::to_string(
-                result.worker_pos_max_after_copy
-            ) +
-            ", expected=" +
-            std::to_string(
-                expected_worker_pos_max
-            )
-        );
-    }
-
-    // --------------------------------------------------------
-    // 5. 只计算 query suffix
-    // --------------------------------------------------------
+    // ================================================
+    // Query eval
+    // ================================================
     EvalStats query_eval =
         eval_tokens(
             ctx,
             query.query_tokens,
-            static_cast<int>(
-                prefix.prefix_tokens.size()
-            ),
+            request_prefix_tokens,
             result.worker_seq_id,
             true
         );
 
-    result.query_eval_ms =
-        query_eval.eval_ms;
+    result.query_eval_ms = query_eval.eval_ms;
 
-    result.effective_prefill_ms =
-        result.seq_copy_ms
-        + result.query_eval_ms;
+    // ================================================
+    // effective_prefill_ms 根据路径不同
+    // ================================================
+    if (result.applied_match_type == PrefixMatchType::FullHit) {
+        result.effective_prefill_ms =
+            result.seq_copy_ms + result.query_eval_ms;
+    } else if (result.applied_match_type == PrefixMatchType::PartialHit) {
+        result.effective_prefill_ms =
+            result.prefix_build_ms + result.seq_copy_ms + result.query_eval_ms;
+    } else {
+        // Miss 的 effective prefill 不包括 cold build
+        result.effective_prefill_ms =
+            result.seq_copy_ms + result.query_eval_ms;
+    }
 
     result.request_prefill_ms =
-        (result.hit ? 0.0 : result.prefix_build_ms)
-        + result.seq_copy_ms
-        + result.query_eval_ms;
+        result.prefix_build_ms + result.seq_copy_ms + result.query_eval_ms;
 
-    // --------------------------------------------------------
-    // 6. Decode
-    // --------------------------------------------------------
+    // ================================================
+    // Decode
+    // ================================================
     result.decode =
         decode_greedy(
             ctx,
             vocab,
-            static_cast<int>(
-                prefix.prefix_tokens.size()
-                + query.query_tokens.size()
-            ),
+            request_prefix_tokens + static_cast<int>(query.query_tokens.size()),
             cfg.n_predict,
             result.request_prefill_ms,
             result.worker_seq_id
@@ -2228,9 +2879,12 @@ CachedRequestResult run_cached_request(
 
     result.output_text = result.decode.text;
 
-    // --------------------------------------------------------
-    // 7. 清理 worker，不清理 cache
-    // --------------------------------------------------------
+    // ================================================
+    // 清理 worker
+    // ================================================
+    const llama_pos serving_pos_max_before =
+        llama_memory_seq_pos_max(mem, serving_cache_seq_id);
+
     Timer remove_timer;
 
     result.worker_remove_ok =
@@ -2245,35 +2899,27 @@ CachedRequestResult run_cached_request(
 
     if (!result.worker_remove_ok) {
         throw std::runtime_error(
-            "failed to remove worker sequence after cached request"
+            "failed to clear worker after request"
         );
     }
 
-    result.cache_pos_max_after_worker_remove =
-        llama_memory_seq_pos_max(
-            mem,
-            result.cache_seq_id
-        );
+    const llama_pos serving_pos_max_after =
+        llama_memory_seq_pos_max(mem, serving_cache_seq_id);
 
-    if (
-        result.cache_pos_max_after_worker_remove
-        != result.cache_pos_max
-    ) {
+    if (serving_pos_max_after != serving_pos_max_before) {
         throw std::runtime_error(
-            "cache sequence was modified after worker cleanup: "
-            "before="
-            + std::to_string(result.cache_pos_max)
-            + ", after="
-            + std::to_string(
-                result.cache_pos_max_after_worker_remove
-            )
+            "serving cache sequence changed after worker cleanup"
         );
     }
 
+    result.cache_pos_max_after_worker_remove = serving_pos_max_after;
+
+    result.cached_tokens_after = manager.cached_tokens();
     result.peak_cached_tokens = manager.peak_cached_tokens();
 
     return result;
 }
+
 
 // ============================================================
 // Correctness / Printing
@@ -2457,7 +3103,8 @@ void print_request_result(
               << "\n";
 
     std::cout << "[cache]   "
-              << (cached.hit ? "HIT" : "MISS")
+              << (cached.hit ? "FULL_HIT" : (cached.any_reuse ? "PARTIAL_HIT" : "MISS"))
+              << " any_reuse=" << (cached.any_reuse ? 1 : 0)
               << " admitted=" << (cached.admitted ? 1 : 0)
               << " fallback="
               << (cached.fallback_to_uncached ? 1 : 0)
@@ -2501,6 +3148,38 @@ void print_request_result(
               << " baseline_generated=" << baseline.decode.generated_tokens.size()
               << " cached_generated=" << cached.decode.generated_tokens.size()
               << "\n";
+
+    std::cout
+        << "[prefix match]"
+        << " lookup="
+        << prefix_match_type_to_string(
+            cached.lookup_match_type
+        )
+        << " applied="
+        << prefix_match_type_to_string(
+            cached.applied_match_type
+        )
+        << " source_seq="
+        << cached.source_cache_seq_id
+        << " target_seq="
+        << cached.target_cache_seq_id
+        << " matched_tokens="
+        << cached.matched_prefix_tokens
+        << " unmatched_tokens="
+        << cached.unmatched_prefix_tokens
+        << " reuse_ratio="
+        << cached.prefix_reuse_ratio
+        << "\n";
+
+    std::cout
+        << "[partial timing]"
+        << " source_copy_ms="
+        << cached.partial_source_copy_ms
+        << " suffix_eval_ms="
+        << cached.unmatched_prefix_eval_ms
+        << " prefix_build_ms="
+        << cached.prefix_build_ms
+        << "\n";
 }
 
 double safe_div(
@@ -2571,22 +3250,17 @@ void append_csv_request(
 
         if (
             check.good()
-            && check.peek()
-                != std::ifstream::traits_type::eof()
+            && check.peek() != std::ifstream::traits_type::eof()
         ) {
             need_header = false;
         }
     }
 
-    std::ofstream ofs(
-        cfg.csv_out,
-        std::ios::app
-    );
+    std::ofstream ofs(cfg.csv_out, std::ios::app);
 
     if (!ofs) {
         throw std::runtime_error(
-            "failed to open csv_out: "
-            + cfg.csv_out
+            "failed to open csv_out: " + cfg.csv_out
         );
     }
 
@@ -2610,12 +3284,8 @@ void append_csv_request(
 
     const double cache_budget_utilization =
         safe_div(
-            static_cast<double>(
-                cached.cached_tokens_after
-            ),
-            static_cast<double>(
-                budget_plan.effective_max_cache_tokens
-            )
+            static_cast<double>(cached.cached_tokens_after),
+            static_cast<double>(budget_plan.effective_max_cache_tokens)
         );
 
     if (need_header) {
@@ -2644,8 +3314,18 @@ void append_csv_request(
             << "query_source,"
             << "n_predict,"
 
+            // Legacy exact-hit fields are retained for existing analysis scripts.
             << "hit,"
             << "miss,"
+            << "any_reuse,"
+            << "full_hit,"
+            << "partial_hit,"
+            << "complete_miss,"
+            << "lookup_match_type,"
+            << "applied_match_type,"
+            << "partial_reuse_applied,"
+            << "partial_promoted,"
+
             << "admitted,"
             << "admission_rejected,"
             << "fallback_to_uncached,"
@@ -2653,16 +3333,27 @@ void append_csv_request(
             << "evicted,"
             << "evicted_count,"
             << "evicted_tokens,"
+            << "evicted_hash,"
+            << "first_evicted_seq_id,"
 
             << "cache_seq_id,"
             << "worker_seq_id,"
+            << "source_cache_seq_id,"
+            << "target_cache_seq_id,"
+
+            << "matched_prefix_tokens,"
+            << "unmatched_prefix_tokens,"
+            << "prefix_reuse_ratio,"
 
             << "prefix_build_ms,"
             << "fallback_prefix_eval_ms,"
+            << "partial_source_copy_ms,"
+            << "unmatched_prefix_eval_ms,"
             << "seq_copy_ms,"
             << "query_eval_ms,"
             << "effective_prefill_ms,"
             << "request_prefill_ms,"
+            << "worker_remove_ms,"
 
             << "baseline_prompt_eval_ms,"
             << "baseline_ttft_ms,"
@@ -2679,6 +3370,10 @@ void append_csv_request(
             << "cached_tokens_after,"
             << "peak_cached_tokens,"
             << "cache_budget_utilization,"
+
+            << "worker_remove_ok,"
+            << "worker_pos_max_after_copy,"
+            << "cache_pos_max_after_worker_remove,"
 
             << "match,"
             << "common_prefix_tokens,"
@@ -2714,6 +3409,15 @@ void append_csv_request(
 
         << (cached.hit ? 1 : 0) << ","
         << (cached.hit ? 0 : 1) << ","
+        << (cached.any_reuse ? 1 : 0) << ","
+        << (cached.full_hit ? 1 : 0) << ","
+        << (cached.partial_hit ? 1 : 0) << ","
+        << (cached.complete_miss ? 1 : 0) << ","
+        << csv_escape(prefix_match_type_to_string(cached.lookup_match_type)) << ","
+        << csv_escape(prefix_match_type_to_string(cached.applied_match_type)) << ","
+        << (cached.partial_reuse_applied ? 1 : 0) << ","
+        << (cached.partial_promoted ? 1 : 0) << ","
+
         << (cached.admitted ? 1 : 0) << ","
         << (cached.admission_rejected ? 1 : 0) << ","
         << (cached.fallback_to_uncached ? 1 : 0) << ","
@@ -2721,16 +3425,27 @@ void append_csv_request(
         << (cached.evicted ? 1 : 0) << ","
         << cached.evicted_count << ","
         << cached.evicted_tokens << ","
+        << csv_escape(cached.evicted_hash) << ","
+        << cached.evicted_seq_id << ","
 
         << cached.cache_seq_id << ","
         << cached.worker_seq_id << ","
+        << cached.source_cache_seq_id << ","
+        << cached.target_cache_seq_id << ","
+
+        << cached.matched_prefix_tokens << ","
+        << cached.unmatched_prefix_tokens << ","
+        << cached.prefix_reuse_ratio << ","
 
         << cached.prefix_build_ms << ","
         << cached.fallback_prefix_eval_ms << ","
+        << cached.partial_source_copy_ms << ","
+        << cached.unmatched_prefix_eval_ms << ","
         << cached.seq_copy_ms << ","
         << cached.query_eval_ms << ","
         << cached.effective_prefill_ms << ","
         << cached.request_prefill_ms << ","
+        << cached.worker_remove_ms << ","
 
         << baseline.prompt_eval.eval_ms << ","
         << baseline.decode.ttft_ms << ","
@@ -2748,6 +3463,10 @@ void append_csv_request(
         << cached.peak_cached_tokens << ","
         << cache_budget_utilization << ","
 
+        << (cached.worker_remove_ok ? 1 : 0) << ","
+        << cached.worker_pos_max_after_copy << ","
+        << cached.cache_pos_max_after_worker_remove << ","
+
         << (match ? 1 : 0) << ","
         << common_prefix_len(
                baseline.decode.generated_tokens,
@@ -2761,23 +3480,40 @@ void append_csv_request(
 void print_final_summary(const PrefixCacheManager& manager) {
     const PrefixCacheStats& s = manager.stats();
 
-    const double hit_rate =
-        s.requests > 0 ? static_cast<double>(s.hits) / static_cast<double>(s.requests) : 0.0;
+    const double exact_hit_rate =
+        s.requests > 0
+            ? static_cast<double>(s.full_hits)
+                / static_cast<double>(s.requests)
+            : 0.0;
+
+    const int reuse_hits = s.full_hits + s.partial_hits;
+
+    const double reuse_hit_rate =
+        s.requests > 0
+            ? static_cast<double>(reuse_hits)
+                / static_cast<double>(s.requests)
+            : 0.0;
 
     std::cout << "============================================================\n";
     std::cout << " PrefixCacheManager Real KV Summary\n";
     std::cout << "============================================================\n";
-    std::cout << "requests  = " << s.requests << "\n";
-    std::cout << "hits      = " << s.hits << "\n";
-    std::cout << "misses    = " << s.misses << "\n";
-    std::cout << "inserts   = " << s.inserts << "\n";
-    std::cout << "evictions = " << s.evictions << "\n";
-    std::cout << "hit_rate  = " << hit_rate << "\n";
-    std::cout << "max_cache_tokens  = " << manager.max_cache_tokens() << "\n";
-    std::cout << "cached_tokens     = " << manager.cached_tokens() << "\n";
-    std::cout << "peak_cached_tokens = " << s.peak_cached_tokens << "\n";
-    std::cout << "evicted_tokens    = " << s.evicted_tokens << "\n";
-    std::cout << "admission_rejects = " << s.admission_rejects << "\n";
+    std::cout << "requests             = " << s.requests << "\n";
+    std::cout << "legacy_exact_hits    = " << s.hits << "\n";
+    std::cout << "legacy_non_full_hits = " << s.misses << "\n";
+    std::cout << "full_hits            = " << s.full_hits << "\n";
+    std::cout << "partial_hits         = " << s.partial_hits << "\n";
+    std::cout << "complete_misses      = " << s.complete_misses << "\n";
+    std::cout << "reuse_hits           = " << reuse_hits << "\n";
+    std::cout << "exact_hit_rate       = " << exact_hit_rate << "\n";
+    std::cout << "reuse_hit_rate       = " << reuse_hit_rate << "\n";
+    std::cout << "partial_promotions   = " << s.partial_promotions << "\n";
+    std::cout << "inserts              = " << s.inserts << "\n";
+    std::cout << "evictions            = " << s.evictions << "\n";
+    std::cout << "max_cache_tokens     = " << manager.max_cache_tokens() << "\n";
+    std::cout << "cached_tokens        = " << manager.cached_tokens() << "\n";
+    std::cout << "peak_cached_tokens   = " << s.peak_cached_tokens << "\n";
+    std::cout << "evicted_tokens       = " << s.evicted_tokens << "\n";
+    std::cout << "admission_rejects    = " << s.admission_rejects << "\n";
     std::cout << "------------------------------------------------------------\n";
     manager.dump_entries();
     std::cout << "============================================================\n";
@@ -2881,23 +3617,26 @@ int main(int argc, char** argv) {
             make_context_capacity_plan(
                 cfg,
                 prefixes,
-                queries
+                queries,
+                budget_plan
             );
         
         const uint32_t cached_n_seq_max = 
             static_cast<uint32_t>(cfg.max_cache_entries + 1);
 
-        llama_context* cached_ctx = 
+        llama_context* cached_ctx =
             create_context(
-                    model, 
-                    cfg, 
-                    cached_n_seq_max
-                );
+                model,
+                cfg,
+                cached_n_seq_max,
+                true
+            );
 
         validate_context_capacity(
             cached_ctx,
             context_plan,
-            "cached_context"
+            "cached_context",
+            true
         );
 
         PrefixCacheManager manager(

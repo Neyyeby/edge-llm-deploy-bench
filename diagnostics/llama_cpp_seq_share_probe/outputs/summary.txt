@@ -1,0 +1,79 @@
+[R0_full_direct]
+top1_token_id        = 18493
+top1_token_piece     = [在]
+top1_logit           = 17.48889160
+top2_token_id        = 16
+top2_token_piece     = [1]
+top2_logit           = 17.30224037
+top1_top2_margin     = 0.18665123
+first_generated_id   = 18493
+first_generated_piece= [在]
+generated_token_ids  = [18493, 101044, 102111, 81705, 15946, 3837, 85106, 103944]
+[R1_split_direct]
+top1_token_id        = 16
+top1_token_piece     = [1]
+top1_logit           = 17.31096077
+top2_token_id        = 18493
+top2_token_piece     = [在]
+top2_logit           = 17.29380798
+top1_top2_margin     = 0.01715279
+first_generated_id   = 16
+first_generated_piece= [1]
+generated_token_ids  = [16, 13, 220, 14880, 107485, 46944, 99464, 9370]
+[R2_partial_target_direct]
+top1_token_id        = 16
+top1_token_piece     = [1]
+top1_logit           = 17.46738243
+top2_token_id        = 18493
+top2_token_piece     = [在]
+top2_logit           = 17.35846710
+top1_top2_margin     = 0.10891533
+first_generated_id   = 16
+first_generated_piece= [1]
+generated_token_ids  = [16, 13, 220, 57553, 18158, 101044, 44091, 198]
+[R3_partial_via_worker]
+top1_token_id        = 16
+top1_token_piece     = [1]
+top1_logit           = 17.46738243
+top2_token_id        = 18493
+top2_token_piece     = [在]
+top2_logit           = 17.35846710
+top1_top2_margin     = 0.10891533
+first_generated_id   = 16
+first_generated_piece= [1]
+generated_token_ids  = [16, 13, 220, 57553, 18158, 101044, 44091, 198]
+[comparison R0_full_direct vs R1_split_direct]
+tokens_match         = false
+lhs_top1_token       = 18493 [在]
+rhs_top1_token       = 16 [1]
+max_abs_logit_diff   = 0.71293092
+mean_abs_logit_diff  = 0.10561207
+max_diff_token       = 76928 [imus]
+[comparison R1_split_direct vs R2_partial_target_direct]
+tokens_match         = false
+lhs_top1_token       = 16 [1]
+rhs_top1_token       = 16 [1]
+max_abs_logit_diff   = 0.61151028
+mean_abs_logit_diff  = 0.10096869
+max_diff_token       = 45274 [/Q]
+[comparison R2_partial_target_direct vs R3_partial_via_worker]
+tokens_match         = true
+lhs_top1_token       = 16 [1]
+rhs_top1_token       = 16 [1]
+max_abs_logit_diff   = 0.00000000
+mean_abs_logit_diff  = 0.00000000
+max_diff_token       = -1
+[comparison R0_full_direct vs R2_partial_target_direct]
+tokens_match         = false
+lhs_top1_token       = 18493 [在]
+rhs_top1_token       = 16 [1]
+max_abs_logit_diff   = 0.65843558
+mean_abs_logit_diff  = 0.09859303
+max_diff_token       = 99022 [.WriteAllText]
+R0_vs_R1_tokens_match = false
+R1_vs_R2_tokens_match = false
+R2_vs_R3_tokens_match = true
+all_tokens_match      = false
+diagnosis             = split_prefill_changes_output
+[raw probe exit status] 2
+[probe result] correctness difference detected.
