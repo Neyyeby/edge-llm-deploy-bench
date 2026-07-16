@@ -63,5 +63,15 @@
 - `cpp/prefix_cache_manager_bench/runtime/llama_runtime_adapter.cpp`
 - `cpp/prefix_cache_manager_bench/runtime/sampler.h`
 - `cpp/prefix_cache_manager_bench/runtime/sampler.cpp`
+- `cpp/prefix_cache_manager_bench/cache/prefix_cache_manager.h`
+- `cpp/prefix_cache_manager_bench/cache/prefix_cache_manager.cpp`
 - `docs/refactor/prefix_cache_bench_inventory.md`
 - `docs/refactor/refactor_baseline.md`
+
+## 第三批 Cache 模块边界
+
+`cache/prefix_cache_manager.{h,cpp}` 现在集中定义 `PrefixCacheEntry`、eviction/reservation/match 数据、LCP helper 和 `PrefixCacheManager`。Manager 对外接口覆盖：`find_longest_match`、`begin_request`、hit/miss 统计、`reserve_entry`、`update_after_build`、`rollback_insert`、容量/统计查询、debug dump 和每请求不变量校验。
+
+当前 Cache 调用链保持为：main 调用 lookup → Manager 依据 entry/token budget 和 source protection 规划并提交 eviction → reservation 分配原 sequence ID → main 通过 Runtime Adapter 清理/复制 KV 并构建 prefix → 成功时 `update_after_build` commit/promotion，异常时 main 清理目标 sequence 后调用 `rollback_insert`。Cache 只持有元数据与策略，不创建或销毁 Backend、Model、Context，也不绕过 Runtime Adapter 调用 llama.cpp。
+
+仍保留在 main 的职责：manifest/trace 和 synthetic workload 加载、capacity plan、Baseline/Cached 请求调度、实际 KV copy/build/query/decode 的调用顺序、正确性比较、Metrics/CSV 组织及主请求循环。

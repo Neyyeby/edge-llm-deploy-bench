@@ -82,12 +82,14 @@ add_executable(prefix_cache_manager_bench
     prefix_cache_manager_bench/benchmark/metrics.cpp
     prefix_cache_manager_bench/runtime/llama_runtime_adapter.cpp
     prefix_cache_manager_bench/runtime/sampler.cpp
+    prefix_cache_manager_bench/cache/prefix_cache_manager.cpp
 )
 
 target_include_directories(prefix_cache_manager_bench PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/common
     ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/benchmark
     ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/runtime
+    ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/cache
 )
 
 link_llama_cpp(prefix_cache_manager_bench)

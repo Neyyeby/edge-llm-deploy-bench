@@ -106,3 +106,15 @@ R2_vs_R3_tokens_match   = true
 - CSV 中 workload 顺序、prefix/query token 数、match 类型、cache/worker/source/target sequence ID、matched/unmatched token 数、`worker_pos_max_after_copy`、`cache_pos_max_after_worker_remove`、生成 token 数全部一致。
 - Context 输出中的 `actual_n_ctx=4096`、`actual_n_ctx_seq=4096`、`actual_n_seq_max=3`、required capacity 和 `require_unified=1` 全部一致。
 - 差异仅为模型加载、prefill、copy、decode 等计时噪声。
+
+## 第三批 PrefixCacheManager 抽取回归
+
+- 重构前 HEAD：`83289cd`；本批提交标题：`refactor: extract prefix cache manager`。
+- 构建命令保持为 `cmake -S cpp -B build_runtime` 和 `cmake --build build_runtime --target prefix_cache_manager_bench -j2`。
+- 重构前后使用同一 Exact/Partial 命令，产物为 `/tmp/prefix_cache_{exact,partial}_batch3_{before,after}.{csv,log}`。
+- `--help`、CSV header 均字节级一致；两组均为 6 个请求和 6 个 CSV 数据行。
+- Exact 仍为 Full/Partial/Miss=`3/2/1`、eviction=1、全部 match、`all_match=true`。
+- Partial 仍为 Full/Partial/Miss=`2/3/1`、eviction=2、match=`true,false,false,true,true,true`、`all_match=false`，mismatch ID 保持 `18493→16` 和 `86119→16`。
+- Cache sequence ID、eviction hash/order、cached/peak token、admission/fallback、matched/unmatched token、Context/position 和生成 token 数全部一致；仅计时字段波动。
+- 每个请求完成后运行轻量 Cache 不变量检查，entry/token 上限、occupancy 求和、active/free sequence ID 唯一性与池完整性均通过；source protection、rollback 和 LRU/eviction 逻辑为原样移动，并由离散回归确认顺序未变。
+- `main.cpp` 从 2411 行缩短到 1724 行。
