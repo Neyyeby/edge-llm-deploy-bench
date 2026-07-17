@@ -73,3 +73,20 @@ The original `query_tool_plan` remains adversarial. At B=16, Clean and Resident 
 For exact Full hits, `matched_prefix_tokens` can describe the complete resident entry, including its identical tail. `block_aligned_matched_tokens` is the block-index metric and remains a multiple of B. Every Partial hit was block-aligned; B=128 produced no Partial hits, and prefixes shorter than 128 produced stable misses. A remainder did not create a Partial block match.
 
 The evaluation target requested CUDA with 99 GPU layers, but runtime logs report `ggml_cuda_init: failed to initialize CUDA`; zero layers were offloaded and the actual backend was CPU. Phase 3 therefore cannot select a final block size, report Jetson GPU performance, or claim TTFT improvement. CUDA backend repair and a native GPU sweep belong to the next stage.
+
+## Phase 4B native Jetson Block CUDA validation
+
+Block mode was validated outside the Codex device sandbox on the Jetson Orin CUDA backend. Every formal case detected Orin compute capability 8.7, offloaded 25/25 layers, allocated CUDA model/KV/compute buffers, avoided CPU fallback, and produced nonzero GR3D activity. Legacy remains frozen: its CUDA Direct/Cached `[To]/[The]` mismatch is an independent follow-up and was neither run nor modified in Phase 4B.
+
+| workload | B | requests | Full/Partial/Miss | structural | Clean/Cached first | Clean/Cached sequence | maximum observed logit diff | mismatch requests | repeatability | GR3D max |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|
+| Full | 16 | 28 | 11/7/10 | 1.0 | 0.928571 | 0.821429 | 2.35024 | 3;12;22;26;27 | three runs identical | 99% |
+| Full | 32 | 28 | 11/7/10 | 1.0 | 0.928571 | 0.857143 | 2.20538 | 3;22;24;26 | three runs identical | 99% |
+| Mini | 64 | 8 | 1/2/5 | 1.0 | 0.875000 | 0.750000 | 1.28899 | 2;6 | single-run GPU validation | 96% |
+| Mini | 128 | 8 | 1/0/7 | 1.0 | 1.000000 | 0.875000 | 1.29227 | 2 | single-run GPU validation | 96% |
+
+CPU and CUDA retained identical Full/Partial/Miss counts, sequence-ID decisions, and eviction behavior. CUDA changed functional and numerical distributions: B=16 Clean/Cached sequence equality moved from 0.928571 on CPU to 0.821429 on CUDA, while B=32 moved from 0.964286 to 0.857143. The CUDA mismatch sets expanded to `3;12;22;26;27` and `3;22;24;26` respectively. These differences remain public compatibility metrics; they are not structural failures.
+
+The original sensitive prompt retained the token 16 (`1`) versus token 18493 (`在`) flip at B=16. At B=32, Clean began with 18493 while Resident and Cached began with 16, demonstrating backend- and layout-sensitive attribution. The no-numbering variant remained sequence-identical. Other variants exhibited some CUDA-only later-token divergence without first-token flips.
+
+All configured timing fields were populated, but Phase 4B is functional validation only. No best block size, speedup claim, or final GPU performance conclusion is made. A separate controlled performance sweep is required.
