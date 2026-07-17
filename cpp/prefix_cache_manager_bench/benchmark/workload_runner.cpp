@@ -1,10 +1,12 @@
 #include "workload_runner.h"
 
 #include "capacity_planner.h"
+#include "canonical_prefill_executor.h"
 #include "metrics.h"
 #include "sampler.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -21,6 +23,12 @@ std::vector<llama_token> slice_token_suffix(
         throw std::runtime_error("invalid token suffix begin");
     }
     return std::vector<llama_token>(tokens.begin() + begin, tokens.end());
+}
+
+std::string block_cache_namespace(const Config& cfg) {
+    return "block-cache-v1|model=" + cfg.model_path
+        + "|block_size=" + std::to_string(cfg.block_size)
+        + "|add_special=false|parse_special=true";
 }
 
 DecodeResult decode_greedy(
@@ -136,6 +144,7 @@ RunResult run_split_seq_baseline(
         kBaselineSeqid,
         true
     );
+    result.first_token_logits = snapshot_logits(ctx, vocab);
 
     result.prompt_eval.eval_ms = prefix_eval.eval_ms + query_eval.eval_ms;
     result.prompt_eval.n_tokens = static_cast<int>(prefix_tokens.size() + query_tokens.size());
@@ -151,6 +160,30 @@ RunResult run_split_seq_baseline(
 
     result.output_text = result.decode.text;
 
+    return result;
+}
+
+RunResult run_canonical_reference(
+    llama_context* ctx, const llama_vocab* vocab, const Config& cfg,
+    const std::vector<llama_token>& prefix_tokens,
+    const std::vector<llama_token>& query_tokens, llama_seq_id seq_id
+) {
+    seq_remove(context_memory(ctx), seq_id, -1, -1);
+    RunResult result;
+    const EvalStats prefix = execute_canonical_prefill(
+        ctx, prefix_tokens, cfg.block_size, 0, seq_id);
+    const EvalStats query = eval_tokens(ctx, query_tokens,
+        static_cast<int>(prefix_tokens.size()), seq_id, true);
+    result.prompt_eval.eval_ms = prefix.eval_ms + query.eval_ms;
+    result.prompt_eval.n_tokens = prefix.n_tokens + query.n_tokens;
+    result.first_token_logits = snapshot_logits(ctx, vocab);
+    result.decode = decode_greedy(ctx, vocab,
+        static_cast<int>(prefix_tokens.size() + query_tokens.size()),
+        cfg.n_predict, result.prompt_eval.eval_ms, seq_id);
+    result.output_text = result.decode.text;
+    if (!seq_remove(context_memory(ctx), seq_id, -1, -1)) {
+        throw std::runtime_error("failed to clear canonical reference sequence");
+    }
     return result;
 }
 
@@ -312,14 +345,21 @@ CachedRequestResult run_cached_request(
 
     manager.begin_request();
 
-    const PrefixMatchResult lookup =
-        manager.find_longest_match(
-            prefix.prefix_tokens
-        );
+    const bool block_mode = cfg.prefix_cache_mode == PrefixCacheMode::Block;
+    const std::string cache_namespace = block_cache_namespace(cfg);
+    const PrefixMatchResult lookup = block_mode
+        ? manager.find_longest_block_match(prefix.prefix_tokens, cfg.block_size, cache_namespace)
+        : manager.find_longest_match(prefix.prefix_tokens);
+    result.request_full_blocks = static_cast<int>(prefix.prefix_tokens.size()) / cfg.block_size;
+    result.request_remainder_tokens = static_cast<int>(prefix.prefix_tokens.size()) % cfg.block_size;
+    result.matched_blocks = lookup.matched_blocks;
+    result.block_aligned_matched_tokens = lookup.matched_blocks * cfg.block_size;
+    if (block_mode) manager.record_block_match(
+        result.matched_blocks, result.block_aligned_matched_tokens);
 
     // 调试输出：LCP 查找结果
     std::cout
-        << "[lcp lookup]"
+        << (block_mode ? "[block lookup]" : "[lcp lookup]")
         << " request=" << prefix.prefix_name
         << " type="
         << prefix_match_type_to_string(
@@ -415,14 +455,10 @@ CachedRequestResult run_cached_request(
             result.complete_miss = true;
             result.fallback_to_uncached = true;
 
-            EvalStats prefix_eval =
-                eval_tokens(
-                    ctx,
-                    prefix.prefix_tokens,
-                    0,
-                    result.worker_seq_id,
-                    false
-                );
+            EvalStats prefix_eval = block_mode
+                ? execute_canonical_prefill(ctx, prefix.prefix_tokens, cfg.block_size, 0,
+                                            result.worker_seq_id)
+                : eval_tokens(ctx, prefix.prefix_tokens, 0, result.worker_seq_id, false);
 
             result.fallback_prefix_eval_ms = prefix_eval.eval_ms;
 
@@ -436,6 +472,7 @@ CachedRequestResult run_cached_request(
                 );
 
             result.query_eval_ms = query_eval.eval_ms;
+            if (block_mode) result.first_token_logits = snapshot_logits(ctx, vocab);
 
             result.effective_prefill_ms =
                 prefix_eval.eval_ms + query_eval.eval_ms;
@@ -521,14 +558,11 @@ CachedRequestResult run_cached_request(
                     );
                 }
 
-                EvalStats suffix_eval =
-                    eval_tokens(
-                        ctx,
-                        unmatched_tokens,
-                        lookup.matched_tokens,
-                        serving_cache_seq_id,
-                        false
-                    );
+                EvalStats suffix_eval = block_mode
+                    ? execute_canonical_prefill(ctx, prefix.prefix_tokens, cfg.block_size,
+                                                lookup.matched_tokens, serving_cache_seq_id)
+                    : eval_tokens(ctx, unmatched_tokens, lookup.matched_tokens,
+                                  serving_cache_seq_id, false);
 
                 result.unmatched_prefix_eval_ms = suffix_eval.eval_ms;
 
@@ -551,6 +585,8 @@ CachedRequestResult run_cached_request(
                     result.prefix_build_ms,
                     target_pos_max
                 );
+                if (block_mode) manager.set_block_metadata(
+                    prefix.prefix_hash, cfg.block_size, cache_namespace);
 
                 manager.record_partial_hit(lookup.matched_prefix_hash);
 
@@ -559,14 +595,10 @@ CachedRequestResult run_cached_request(
                 result.applied_match_type = PrefixMatchType::Miss;
                 result.complete_miss = true;
 
-                EvalStats prefix_eval =
-                    eval_tokens(
-                        ctx,
-                        prefix.prefix_tokens,
-                        0,
-                        serving_cache_seq_id,
-                        false
-                    );
+                EvalStats prefix_eval = block_mode
+                    ? execute_canonical_prefill(ctx, prefix.prefix_tokens, cfg.block_size, 0,
+                                                serving_cache_seq_id)
+                    : eval_tokens(ctx, prefix.prefix_tokens, 0, serving_cache_seq_id, false);
 
                 result.prefix_build_ms = prefix_eval.eval_ms;
 
@@ -586,6 +618,8 @@ CachedRequestResult run_cached_request(
                     result.prefix_build_ms,
                     target_pos_max
                 );
+                if (block_mode) manager.set_block_metadata(
+                    prefix.prefix_hash, cfg.block_size, cache_namespace);
 
                 manager.record_complete_miss();
             }
@@ -628,6 +662,7 @@ CachedRequestResult run_cached_request(
         );
 
     result.query_eval_ms = query_eval.eval_ms;
+    if (block_mode) result.first_token_logits = snapshot_logits(ctx, vocab);
 
     // ================================================
     // effective_prefill_ms 根据路径不同
@@ -725,6 +760,23 @@ bool tokens_equal(
     return true;
 }
 
+struct LogitDiff { double max_abs = 0.0; double mean_abs = 0.0; int max_id = -1; };
+
+LogitDiff compare_logits(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size() || a.empty()) {
+        throw std::runtime_error("logits snapshots have incompatible sizes");
+    }
+    LogitDiff out;
+    double sum = 0.0;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const double diff = std::abs(static_cast<double>(a[i]) - b[i]);
+        sum += diff;
+        if (diff > out.max_abs) { out.max_abs = diff; out.max_id = static_cast<int>(i); }
+    }
+    out.mean_abs = sum / a.size();
+    return out;
+}
+
 void print_token_mismatch(
     const llama_vocab* vocab,
     const std::vector<llama_token>& baseline,
@@ -793,6 +845,8 @@ int WorkloadRunner::run() {
 
     const llama_vocab* vocab = runtime_.vocab();
     bool all_match = true;
+    bool strict_all_match = true;
+    int monolithic_match_count = 0;
 
     for (size_t i = 0; i < workload_.requests.size(); ++i) {
         const RequestWorkloadItem& request = workload_.requests[i];
@@ -806,15 +860,43 @@ int WorkloadRunner::run() {
         RunResult baseline = run_split_seq_baseline(
             runtime_, cfg_, prefix.prefix_tokens, query.query_tokens
         );
-        CachedRequestResult cached = run_cached_request(
-            cached_ctx, vocab, cfg_, manager_, prefix, query
-        );
+        RunResult canonical;
+        if (cfg_.prefix_cache_mode == PrefixCacheMode::Block) {
+            canonical = run_canonical_reference(
+                cached_ctx, vocab, cfg_, prefix.prefix_tokens, query.query_tokens,
+                manager_.worker_seq_id());
+        }
+        CachedRequestResult cached = run_cached_request(cached_ctx, vocab, cfg_, manager_, prefix, query);
 
         manager_.validate_invariants();
-        const bool match = tokens_equal(
-            baseline.decode.generated_tokens,
-            cached.decode.generated_tokens
-        );
+        bool match = tokens_equal(baseline.decode.generated_tokens, cached.decode.generated_tokens);
+        if (cfg_.prefix_cache_mode == PrefixCacheMode::Block) {
+            const LogitDiff strict = compare_logits(canonical.first_token_logits,
+                                                    cached.first_token_logits);
+            const LogitDiff compatibility = compare_logits(baseline.first_token_logits,
+                                                           canonical.first_token_logits);
+            cached.canonical_reference_ttft_ms = canonical.decode.ttft_ms;
+            cached.strict_first_token_match = strict.max_abs == 0.0;
+            cached.strict_same_plan_match = cached.strict_first_token_match
+                && tokens_equal(canonical.decode.generated_tokens, cached.decode.generated_tokens);
+            cached.strict_max_abs_logit_diff = strict.max_abs;
+            cached.strict_mean_abs_logit_diff = strict.mean_abs;
+            cached.strict_max_diff_token_id = strict.max_id;
+            cached.monolithic_compatibility_match = tokens_equal(
+                baseline.decode.generated_tokens, canonical.decode.generated_tokens);
+            cached.monolithic_max_abs_logit_diff = compatibility.max_abs;
+            cached.monolithic_mean_abs_logit_diff = compatibility.mean_abs;
+            cached.monolithic_max_diff_token_id = compatibility.max_id;
+            strict_all_match = strict_all_match && cached.strict_same_plan_match;
+            monolithic_match_count += cached.monolithic_compatibility_match ? 1 : 0;
+            match = cached.strict_same_plan_match;
+            std::cout << "[block correctness] strict_same_plan_match="
+                      << (cached.strict_same_plan_match ? "true" : "false")
+                      << " strict_max_abs_logit_diff=" << strict.max_abs
+                      << " strict_mean_abs_logit_diff=" << strict.mean_abs
+                      << " monolithic_compatibility_match="
+                      << (cached.monolithic_compatibility_match ? "true" : "false") << "\n";
+        }
         all_match = all_match && match;
 
         print_request_result(
@@ -841,6 +923,14 @@ int WorkloadRunner::run() {
     );
     manager_.dump_entries();
     print_final_summary_end();
+
+    if (cfg_.prefix_cache_mode == PrefixCacheMode::Block) {
+        std::cout << "[block final correctness] strict_same_plan_all_match="
+                  << (strict_all_match ? "true" : "false")
+                  << " monolithic_compatibility_match_rate="
+                  << safe_div(monolithic_match_count, workload_.requests.size()) << "\n";
+        return strict_all_match ? 0 : 2;
+    }
 
     std::cout << "[final correctness] all_match="
               << (all_match ? "true" : "false") << "\n";

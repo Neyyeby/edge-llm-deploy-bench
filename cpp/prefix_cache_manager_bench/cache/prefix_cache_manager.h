@@ -1,6 +1,7 @@
 #pragma once
 
 #include "types.h"
+#include "block_prefix_index.h"
 
 #include "llama.h"
 
@@ -32,6 +33,10 @@ struct PrefixCacheEntry {
     double build_ms = 0.0;
 
     bool ready = false;
+    bool has_block_metadata = false;
+    int block_size = 0;
+    std::string cache_namespace;
+    BlockHashChain block_chain;
 };
 
 struct EvictedCacheRecord {
@@ -55,6 +60,9 @@ struct PrefixMatchResult {
     int requested_prefix_tokens = 0;
 
     double reuse_ratio = 0.0;
+    int matched_blocks = 0;
+    int request_full_blocks = 0;
+    int request_remainder_tokens = 0;
 };
 
 struct PrefixInsertReservation {
@@ -267,6 +275,51 @@ public:
         return result;
     }
 
+    PrefixMatchResult find_longest_block_match(
+        const std::vector<llama_token>& request_tokens,
+        int block_size,
+        const std::string& cache_namespace
+    ) const {
+        PrefixMatchResult result;
+        result.requested_prefix_tokens = static_cast<int>(request_tokens.size());
+        const BlockHashChain request_chain = build_block_hash_chain(
+            request_tokens, block_size, cache_namespace);
+        result.request_full_blocks = request_chain.full_block_count;
+        result.request_remainder_tokens = request_chain.remainder_tokens;
+        const PrefixCacheEntry* best = nullptr;
+        BlockPrefixMatch best_match;
+        for (const auto& item : entries_) {
+            const PrefixCacheEntry& entry = item.second;
+            if (!entry.ready || !entry.has_block_metadata
+                || entry.block_size != block_size
+                || entry.cache_namespace != cache_namespace) continue;
+            const BlockPrefixMatch match = longest_common_block_prefix(
+                request_chain, request_tokens, entry.block_chain, entry.prefix_tokens);
+            if (match.matched_blocks > best_match.matched_blocks
+                || (match.matched_blocks == best_match.matched_blocks
+                    && match.matched_blocks > 0 && best
+                    && (entry.last_used_step > best->last_used_step
+                        || (entry.last_used_step == best->last_used_step
+                            && entry.cache_seq_id < best->cache_seq_id)))) {
+                best = &entry;
+                best_match = match;
+            }
+        }
+        if (!best || best_match.matched_blocks == 0) return result;
+        result.matched_prefix_hash = best->prefix_hash;
+        result.matched_cache_seq_id = best->cache_seq_id;
+        result.matched_blocks = best_match.matched_blocks;
+        result.matched_tokens = best_match.matched_tokens;
+        result.reuse_ratio = static_cast<double>(result.matched_tokens) / request_tokens.size();
+        if (best->prefix_tokens == request_tokens) {
+            result.match_type = PrefixMatchType::FullHit;
+            result.matched_tokens = static_cast<int>(request_tokens.size());
+        } else {
+            result.match_type = PrefixMatchType::PartialHit;
+        }
+        return result;
+    }
+
     void begin_request() {
         ++global_step_;
         ++stats_.requests;
@@ -323,6 +376,11 @@ public:
 
         ++entry.partial_hit_count;
         entry.last_used_step = global_step_;
+    }
+
+    void record_block_match(int blocks, int tokens) {
+        stats_.total_matched_blocks += blocks;
+        stats_.total_block_aligned_matched_tokens += tokens;
     }
 
     void record_complete_miss() {
@@ -621,6 +679,22 @@ public:
         entry.ready = true;
 
         ++stats_.inserts;
+    }
+
+    void set_block_metadata(
+        const std::string& prefix_hash, int block_size,
+        const std::string& cache_namespace
+    ) {
+        auto it = entries_.find(prefix_hash);
+        if (it == entries_.end() || !it->second.ready) {
+            throw std::runtime_error("block metadata requires a ready entry");
+        }
+        PrefixCacheEntry& entry = it->second;
+        entry.block_size = block_size;
+        entry.cache_namespace = cache_namespace;
+        entry.block_chain = build_block_hash_chain(
+            entry.prefix_tokens, block_size, cache_namespace);
+        entry.has_block_metadata = true;
     }
 
     // prefix KV 构建失败时，回滚 metadata、token budget 和 seq_id。

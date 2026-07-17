@@ -2,7 +2,13 @@
 
 #include <string>
 
+enum class PrefixCacheMode { Legacy, Block };
+
+const char* prefix_cache_mode_name(PrefixCacheMode mode);
+
 struct Config {
+    PrefixCacheMode prefix_cache_mode = PrefixCacheMode::Legacy;
+    int block_size = 32;
     std::string model_path;
     std::string prefix_file = "prompts/cache/prefix_corpus_long.txt";
     std::string query_file = "prompts/cache/query_1.txt";

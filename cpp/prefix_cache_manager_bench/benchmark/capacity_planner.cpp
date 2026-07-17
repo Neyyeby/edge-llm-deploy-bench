@@ -89,6 +89,11 @@ void print_cache_budget_plan(
     std::cout
         << "n_ctx                       = "
         << cfg.n_ctx << "\n";
+    std::cout << "prefix_cache_mode           = "
+              << prefix_cache_mode_name(cfg.prefix_cache_mode) << "\n";
+    if (cfg.prefix_cache_mode == PrefixCacheMode::Block) {
+        std::cout << "block_size                  = " << cfg.block_size << "\n";
+    }
 
     std::cout
         << "max_request_prefix_tokens   = "

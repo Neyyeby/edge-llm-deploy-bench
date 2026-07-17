@@ -223,6 +223,14 @@ void synchronize(llama_context* context) {
     llama_synchronize(context);
 }
 
+std::vector<float> snapshot_logits(llama_context* context, const llama_vocab* vocab) {
+    synchronize(context);
+    const int n = llama_vocab_n_tokens(vocab);
+    const float* logits = llama_get_logits_ith(context, -1);
+    if (!logits || n <= 0) throw std::runtime_error("logits snapshot unavailable");
+    return std::vector<float>(logits, logits + n);
+}
+
 void seq_copy(
     llama_memory_t memory,
     llama_seq_id source,

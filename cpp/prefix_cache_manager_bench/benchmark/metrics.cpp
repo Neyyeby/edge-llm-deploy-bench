@@ -55,6 +55,8 @@ void print_workload_summary(
         << " PrefixCacheManager Workload Summary\n"
         << "============================================================\n"
         << "model_path          = " << cfg.model_path << "\n"
+        << "prefix_cache_mode   = " << prefix_cache_mode_name(cfg.prefix_cache_mode) << "\n"
+        << "block_size          = " << cfg.block_size << "\n"
         << "model_load_ms       = " << model_load_ms << "\n"
         << "workload_mode       = " << cfg.workload_mode << "\n"
         << "prefixes            = " << prefixes.size() << "\n"
@@ -437,7 +439,13 @@ void append_csv_request(
             << "match,"
             << "common_prefix_tokens,"
             << "baseline_generated_tokens,"
-            << "cached_generated_tokens"
+            << "cached_generated_tokens,"
+            << "prefix_cache_mode,block_size,request_full_blocks,request_remainder_tokens,"
+            << "matched_blocks,block_aligned_matched_tokens,canonical_reference_ttft_ms,"
+            << "strict_same_plan_match,strict_first_token_match,strict_max_abs_logit_diff,"
+            << "strict_mean_abs_logit_diff,strict_max_diff_token_id,"
+            << "monolithic_compatibility_match,monolithic_max_abs_logit_diff,"
+            << "monolithic_mean_abs_logit_diff,monolithic_max_diff_token_id"
             << "\n";
     }
 
@@ -532,7 +540,23 @@ void append_csv_request(
                cached.decode.generated_tokens
            ) << ","
         << baseline.decode.generated_tokens.size() << ","
-        << cached.decode.generated_tokens.size()
+        << cached.decode.generated_tokens.size() << ","
+        << prefix_cache_mode_name(cfg.prefix_cache_mode) << ","
+        << cfg.block_size << ","
+        << cached.request_full_blocks << ","
+        << cached.request_remainder_tokens << ","
+        << cached.matched_blocks << ","
+        << cached.block_aligned_matched_tokens << ","
+        << cached.canonical_reference_ttft_ms << ","
+        << (cached.strict_same_plan_match ? 1 : 0) << ","
+        << (cached.strict_first_token_match ? 1 : 0) << ","
+        << cached.strict_max_abs_logit_diff << ","
+        << cached.strict_mean_abs_logit_diff << ","
+        << cached.strict_max_diff_token_id << ","
+        << (cached.monolithic_compatibility_match ? 1 : 0) << ","
+        << cached.monolithic_max_abs_logit_diff << ","
+        << cached.monolithic_mean_abs_logit_diff << ","
+        << cached.monolithic_max_diff_token_id
         << "\n";
 }
 
@@ -576,6 +600,9 @@ void print_final_summary_begin(
     std::cout << "peak_cached_tokens   = " << s.peak_cached_tokens << "\n";
     std::cout << "evicted_tokens       = " << s.evicted_tokens << "\n";
     std::cout << "admission_rejects    = " << s.admission_rejects << "\n";
+    std::cout << "total_matched_blocks = " << s.total_matched_blocks << "\n";
+    std::cout << "total_block_aligned_matched_tokens = "
+              << s.total_block_aligned_matched_tokens << "\n";
     std::cout << "------------------------------------------------------------\n";
 }
 

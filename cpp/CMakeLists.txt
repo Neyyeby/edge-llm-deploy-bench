@@ -88,6 +88,7 @@ add_executable(prefix_cache_manager_bench
     prefix_cache_manager_bench/benchmark/workload_runner.cpp
     prefix_cache_manager_bench/cache/block_prefix_index.cpp
     prefix_cache_manager_bench/benchmark/canonical_prefill_plan.cpp
+    prefix_cache_manager_bench/benchmark/canonical_prefill_executor.cpp
 )
 
 target_include_directories(prefix_cache_manager_bench PRIVATE

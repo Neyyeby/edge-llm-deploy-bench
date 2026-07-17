@@ -5,11 +5,17 @@
 #include <stdexcept>
 #include <string>
 
+const char* prefix_cache_mode_name(PrefixCacheMode mode) {
+    return mode == PrefixCacheMode::Block ? "block" : "legacy";
+}
+
 void print_help(const char* prog) {
     std::cout
         << "Usage: " << prog << " --model <path> [options]\n\n"
         << "Options:\n"
         << "  --model <path>            GGUF model path\n"
+        << "  --prefix-cache-mode <mode> legacy or block (default: legacy)\n"
+        << "  --block-size <int>         Logical block size (default: 32)\n"
         << "  --prefix-file <path>      Prefix corpus text file\n"
         << "  --query-file <path>       Query text file\n"
         << "  --ctx <int>               Context length\n"
@@ -53,6 +59,13 @@ Config parse_args(int argc, char** argv) {
 
         if (arg == "--model") {
             cfg.model_path = require_value(arg);
+        } else if (arg == "--prefix-cache-mode") {
+            const std::string value = require_value(arg);
+            if (value == "legacy") cfg.prefix_cache_mode = PrefixCacheMode::Legacy;
+            else if (value == "block") cfg.prefix_cache_mode = PrefixCacheMode::Block;
+            else throw std::runtime_error("--prefix-cache-mode must be legacy or block");
+        } else if (arg == "--block-size") {
+            cfg.block_size = std::stoi(require_value(arg));
         } else if (arg == "--prefix-file") {
             cfg.prefix_file = require_value(arg);
         } else if (arg == "--query-file") {
@@ -113,6 +126,9 @@ Config parse_args(int argc, char** argv) {
 
     if (cfg.model_path.empty()) {
         throw std::runtime_error("--model is required");
+    }
+    if (cfg.block_size <= 0) {
+        throw std::runtime_error("--block-size must be positive");
     }
     if (cfg.max_cache_entries <= 0) {
         throw std::runtime_error("--max-cache-entries must be positive");

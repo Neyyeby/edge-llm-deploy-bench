@@ -73,6 +73,7 @@ uint32_t context_sequence_size(const llama_context* context);
 uint32_t context_max_sequences(const llama_context* context);
 
 void synchronize(llama_context* context);
+std::vector<float> snapshot_logits(llama_context* context, const llama_vocab* vocab);
 void seq_copy(llama_memory_t memory, llama_seq_id source, llama_seq_id target,
               llama_pos begin, llama_pos end);
 bool seq_remove(llama_memory_t memory, llama_seq_id sequence,

@@ -24,6 +24,7 @@ struct RunResult {
     EvalStats prompt_eval;
     DecodeResult decode;
     std::string output_text;
+    std::vector<float> first_token_logits;
 };
 
 enum class PrefixType {
@@ -96,6 +97,8 @@ struct PrefixCacheStats {
     int admission_rejects = 0;
     int64_t evicted_tokens = 0;
     int64_t peak_cached_tokens = 0;
+    int64_t total_matched_blocks = 0;
+    int64_t total_block_aligned_matched_tokens = 0;
 };
 
 enum class PrefixMatchType {
@@ -134,6 +137,7 @@ struct CachedRequestResult {
     int64_t peak_cached_tokens = 0;
     DecodeResult decode;
     std::string output_text;
+    std::vector<float> first_token_logits;
     PrefixMatchType lookup_match_type = PrefixMatchType::Miss;
     PrefixMatchType applied_match_type = PrefixMatchType::Miss;
     bool full_hit = false;
@@ -149,4 +153,18 @@ struct CachedRequestResult {
     double prefix_reuse_ratio = 0.0;
     double partial_source_copy_ms = 0.0;
     double unmatched_prefix_eval_ms = 0.0;
+    int request_full_blocks = 0;
+    int request_remainder_tokens = 0;
+    int matched_blocks = 0;
+    int block_aligned_matched_tokens = 0;
+    double canonical_reference_ttft_ms = 0.0;
+    bool strict_same_plan_match = false;
+    bool strict_first_token_match = false;
+    double strict_max_abs_logit_diff = 0.0;
+    double strict_mean_abs_logit_diff = 0.0;
+    int strict_max_diff_token_id = -1;
+    bool monolithic_compatibility_match = false;
+    double monolithic_max_abs_logit_diff = 0.0;
+    double monolithic_mean_abs_logit_diff = 0.0;
+    int monolithic_max_diff_token_id = -1;
 };
