@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.16)
+project(llama_cpp_block_share_probe LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+get_filename_component(PROJECT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(LLAMA_ROOT "${PROJECT_ROOT}/third_party/llama.cpp")
+set(LLAMA_BIN "${LLAMA_ROOT}/build/bin")
+add_executable(llama_cpp_block_share_probe main.cpp)
+target_compile_options(llama_cpp_block_share_probe PRIVATE -Wall -Wextra -Wpedantic)
+target_include_directories(llama_cpp_block_share_probe PRIVATE
+  "${LLAMA_ROOT}/include" "${LLAMA_ROOT}/ggml/include")
+target_link_directories(llama_cpp_block_share_probe PRIVATE "${LLAMA_BIN}")
+target_link_libraries(llama_cpp_block_share_probe PRIVATE
+  llama ggml ggml-base ggml-cpu ggml-cuda pthread dl m)
+set_target_properties(llama_cpp_block_share_probe PROPERTIES BUILD_RPATH "${LLAMA_BIN}")
