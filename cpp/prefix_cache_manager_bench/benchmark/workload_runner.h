@@ -19,6 +19,7 @@ public:
     int run();
 
 private:
+    int run_performance();
     const Config& cfg_;
     LlamaRuntimeAdapter& runtime_;
     const SemanticWorkload& workload_;

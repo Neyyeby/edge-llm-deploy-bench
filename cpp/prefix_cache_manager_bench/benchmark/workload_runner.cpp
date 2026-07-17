@@ -149,6 +149,8 @@ RunResult run_split_seq_baseline(
 
     result.prompt_eval.eval_ms = prefix_eval.eval_ms + query_eval.eval_ms;
     result.prompt_eval.n_tokens = static_cast<int>(prefix_tokens.size() + query_tokens.size());
+    result.prefix_prefill_ms = prefix_eval.eval_ms;
+    result.query_eval_ms = query_eval.eval_ms;
 
     result.decode = decode_greedy(
         ctx,
@@ -177,6 +179,8 @@ RunResult run_canonical_reference(
         static_cast<int>(prefix_tokens.size()), seq_id, true);
     result.prompt_eval.eval_ms = prefix.eval_ms + query.eval_ms;
     result.prompt_eval.n_tokens = prefix.n_tokens + query.n_tokens;
+    result.prefix_prefill_ms = prefix.eval_ms;
+    result.query_eval_ms = query.eval_ms;
     result.first_token_logits = snapshot_logits(ctx, vocab);
     result.decode = decode_greedy(ctx, vocab,
         static_cast<int>(prefix_tokens.size() + query_tokens.size()),
@@ -350,6 +354,8 @@ CachedRequestResult run_cached_request(
     // Full hit 不经过 reserve_entry，因此必须在统一入口记录容量快照。
     result.cached_tokens_before = manager.cached_tokens();
     result.cached_tokens_after = manager.cached_tokens();
+    result.cache_entries_before = static_cast<int>(manager.size());
+    result.cache_entries_after = static_cast<int>(manager.size());
 
     // 每次请求开始前先清理 worker。
     [[maybe_unused]] const bool initial_worker_clear_ok =
@@ -359,9 +365,11 @@ CachedRequestResult run_cached_request(
 
     const bool block_mode = cfg.prefix_cache_mode == PrefixCacheMode::Block;
     const std::string cache_namespace = block_cache_namespace(cfg);
+    Timer lookup_timer;
     const PrefixMatchResult lookup = block_mode
         ? manager.find_longest_block_match(prefix.prefix_tokens, cfg.block_size, cache_namespace)
         : manager.find_longest_match(prefix.prefix_tokens);
+    result.lookup_ms = lookup_timer.elapsed_ms();
     result.request_full_blocks = static_cast<int>(prefix.prefix_tokens.size()) / cfg.block_size;
     result.request_remainder_tokens = static_cast<int>(prefix.prefix_tokens.size()) % cfg.block_size;
     result.matched_blocks = lookup.matched_blocks;
@@ -394,6 +402,40 @@ CachedRequestResult run_cached_request(
     result.prefix_reuse_ratio = lookup.reuse_ratio;
     result.source_cache_seq_id = lookup.matched_cache_seq_id;
 
+    // A prefix shorter than one complete block cannot be indexed. Keep it as
+    // an uncached miss so repeated short requests do not collide with a
+    // non-indexable entry in the manager.
+    const auto run_uncached_fallback = [&]() -> CachedRequestResult {
+        manager.record_complete_miss();
+        result.applied_match_type = PrefixMatchType::Miss;
+        result.complete_miss = true;
+        result.fallback_to_uncached = true;
+        EvalStats prefix_eval = block_mode
+            ? execute_canonical_prefill(ctx, prefix.prefix_tokens, cfg.block_size, 0,
+                                        result.worker_seq_id)
+            : eval_tokens(ctx, prefix.prefix_tokens, 0, result.worker_seq_id, false);
+        result.fallback_prefix_eval_ms = prefix_eval.eval_ms;
+        EvalStats query_eval = eval_tokens(
+            ctx, query.query_tokens, static_cast<int>(prefix.prefix_tokens.size()),
+            result.worker_seq_id, true);
+        result.query_eval_ms = query_eval.eval_ms;
+        if (block_mode) result.first_token_logits = snapshot_logits(ctx, vocab);
+        result.effective_prefill_ms = prefix_eval.eval_ms + query_eval.eval_ms;
+        result.request_prefill_ms = result.effective_prefill_ms;
+        result.decode = decode_greedy(
+            ctx, vocab, static_cast<int>(prefix.prefix_tokens.size() + query.query_tokens.size()),
+            cfg.n_predict, result.effective_prefill_ms, result.worker_seq_id);
+        result.output_text = result.decode.text;
+        Timer remove_timer;
+        result.worker_remove_ok = seq_remove(mem, result.worker_seq_id, -1, -1);
+        result.worker_remove_ms = remove_timer.elapsed_ms();
+        if (!result.worker_remove_ok) throw std::runtime_error("failed to clear fallback worker");
+        result.cached_tokens_after = manager.cached_tokens();
+        result.cache_entries_after = static_cast<int>(manager.size());
+        result.peak_cached_tokens = manager.peak_cached_tokens();
+        return result;
+    };
+
     // ================================================
     // Full Hit / Partial Hit / Complete Miss 分支
     // ================================================
@@ -414,6 +456,13 @@ CachedRequestResult run_cached_request(
     } else {
         const bool has_partial_source =
             lookup.match_type == PrefixMatchType::PartialHit;
+
+        if (block_mode && !block_prefix_has_cacheable_block(
+                static_cast<int>(prefix.prefix_tokens.size()), cfg.block_size)) {
+            result.admitted = false;
+            result.admission_rejected = true;
+            return run_uncached_fallback();
+        }
 
         const llama_seq_id protected_seq_id =
             has_partial_source ? lookup.matched_cache_seq_id : -1;
@@ -460,74 +509,7 @@ CachedRequestResult run_cached_request(
         // ------------------------------------------------
         // 预留失败：走完整 fallback
         // ------------------------------------------------
-        if (!reservation.admitted) {
-            manager.record_complete_miss();
-
-            result.applied_match_type = PrefixMatchType::Miss;
-            result.complete_miss = true;
-            result.fallback_to_uncached = true;
-
-            EvalStats prefix_eval = block_mode
-                ? execute_canonical_prefill(ctx, prefix.prefix_tokens, cfg.block_size, 0,
-                                            result.worker_seq_id)
-                : eval_tokens(ctx, prefix.prefix_tokens, 0, result.worker_seq_id, false);
-
-            result.fallback_prefix_eval_ms = prefix_eval.eval_ms;
-
-            EvalStats query_eval =
-                eval_tokens(
-                    ctx,
-                    query.query_tokens,
-                    static_cast<int>(prefix.prefix_tokens.size()),
-                    result.worker_seq_id,
-                    true
-                );
-
-            result.query_eval_ms = query_eval.eval_ms;
-            if (block_mode) result.first_token_logits = snapshot_logits(ctx, vocab);
-
-            result.effective_prefill_ms =
-                prefix_eval.eval_ms + query_eval.eval_ms;
-
-            result.request_prefill_ms = result.effective_prefill_ms;
-
-            result.decode =
-                decode_greedy(
-                    ctx,
-                    vocab,
-                    static_cast<int>(
-                        prefix.prefix_tokens.size() + query.query_tokens.size()
-                    ),
-                    cfg.n_predict,
-                    result.request_prefill_ms,
-                    result.worker_seq_id
-                );
-
-            result.output_text = result.decode.text;
-
-            Timer remove_timer;
-
-            result.worker_remove_ok =
-                seq_remove(
-                    mem,
-                    result.worker_seq_id,
-                    -1,
-                    -1
-                );
-
-            result.worker_remove_ms = remove_timer.elapsed_ms();
-
-            if (!result.worker_remove_ok) {
-                throw std::runtime_error(
-                    "failed to clear fallback worker"
-                );
-            }
-
-            result.cached_tokens_after = manager.cached_tokens();
-            result.peak_cached_tokens = manager.peak_cached_tokens();
-
-            return result;
-        }
+        if (!reservation.admitted) return run_uncached_fallback();
 
         // ------------------------------------------------
         // 获得 Target Cache Seq
@@ -745,6 +727,7 @@ CachedRequestResult run_cached_request(
     result.cache_pos_max_after_worker_remove = serving_pos_max_after;
 
     result.cached_tokens_after = manager.cached_tokens();
+    result.cache_entries_after = static_cast<int>(manager.size());
     result.peak_cached_tokens = manager.peak_cached_tokens();
 
     return result;
@@ -835,6 +818,9 @@ WorkloadRunner::WorkloadRunner(
     model_load_ms_(model_load_ms) {}
 
 int WorkloadRunner::run() {
+    if (cfg_.block_run_mode == BlockRunMode::Performance) {
+        return run_performance();
+    }
     print_workload_summary(
         cfg_, model_load_ms_, workload_.prefixes,
         workload_.queries, workload_.requests
@@ -1080,4 +1066,115 @@ int WorkloadRunner::run() {
     std::cout << "[final correctness] all_match="
               << (all_match ? "true" : "false") << "\n";
     return all_match ? 0 : 2;
+}
+
+int WorkloadRunner::run_performance() {
+    print_workload_summary(
+        cfg_, model_load_ms_, workload_.prefixes,
+        workload_.queries, workload_.requests
+    );
+    validate_workload_batch_capacity(cfg_, workload_.prefixes, workload_.queries);
+    print_cache_budget_plan(cfg_, budget_plan_);
+
+    const llama_vocab* vocab = runtime_.vocab();
+    bool structural_all_pass = true;
+    LlamaContextHandle shared_context;
+    llama_context* shared_ctx = nullptr;
+
+    if (cfg_.performance_path == PerformancePath::Canonical) {
+        shared_context = runtime_.create_context(cfg_, 1, false);
+        shared_ctx = shared_context.get();
+        validate_context_capacity(
+            shared_ctx, context_plan_, "performance_canonical_context", false);
+    } else if (cfg_.performance_path == PerformancePath::Cached) {
+        shared_context = runtime_.create_context(
+            cfg_, static_cast<uint32_t>(cfg_.max_cache_entries + 1), true);
+        shared_ctx = shared_context.get();
+        validate_context_capacity(shared_ctx, context_plan_, "performance_cached_context", true);
+    }
+
+    std::cout << "[performance] path=" << performance_path_name(cfg_.performance_path)
+              << " isolated_process=true extra_reference_runs=0\n";
+
+    for (size_t i = 0; i < workload_.requests.size(); ++i) {
+        const RequestWorkloadItem& request = workload_.requests[i];
+        const PrefixWorkloadItem& prefix = workload_.prefixes.at(
+            static_cast<size_t>(request.prefix_index));
+        const QueryWorkloadItem& query = workload_.queries.at(
+            static_cast<size_t>(request.query_index));
+        const int segment_count = static_cast<int>(
+            build_canonical_prefill_plan(
+                static_cast<int>(prefix.prefix_tokens.size()), cfg_.block_size).segments.size());
+        const size_t entries_before = manager_.size();
+        const int64_t tokens_before = manager_.cached_tokens();
+        Timer request_timer;
+        RunResult direct;
+        CachedRequestResult cached;
+
+        if (cfg_.performance_path == PerformancePath::Monolithic) {
+            direct = run_split_seq_baseline(
+                runtime_, cfg_, prefix.prefix_tokens, query.query_tokens);
+        } else if (cfg_.performance_path == PerformancePath::Canonical) {
+            direct = run_canonical_reference(
+                shared_ctx, vocab, cfg_, prefix.prefix_tokens, query.query_tokens, 0);
+        } else {
+            cached = run_cached_request(
+                shared_ctx, vocab, cfg_, manager_, prefix, query);
+            manager_.validate_invariants();
+        }
+        const double total_request_ms = request_timer.elapsed_ms();
+
+        if (cfg_.performance_path != PerformancePath::Cached
+            && (manager_.size() != entries_before || manager_.cached_tokens() != tokens_before)) {
+            throw std::runtime_error("non-cached performance path modified cache metadata");
+        }
+
+        const std::vector<float>& logits = cfg_.performance_path == PerformancePath::Cached
+            ? cached.first_token_logits : direct.first_token_logits;
+        const std::vector<llama_token>& generated = cfg_.performance_path == PerformancePath::Cached
+            ? cached.decode.generated_tokens : direct.decode.generated_tokens;
+        const int vocab_tokens = llama_vocab_n_tokens(vocab);
+        bool structural = logits_are_finite(logits)
+            && std::all_of(generated.begin(), generated.end(),
+                [&](llama_token token) { return token >= 0 && token < vocab_tokens; });
+        if (cfg_.performance_path == PerformancePath::Cached) {
+            structural = structural
+                && cached.matched_prefix_tokens >= 0
+                && cached.matched_prefix_tokens <= static_cast<int>(prefix.prefix_tokens.size())
+                && cached.block_aligned_matched_tokens % cfg_.block_size == 0;
+            cached.structural_match = structural;
+            if (!structural) {
+                cached.structural_error_code = "BLOCK_PERFORMANCE_STRUCTURAL_INVARIANT";
+                cached.structural_error_message = "logits, token, match alignment, or range invariant failed";
+            }
+        }
+        structural_all_pass = structural_all_pass && structural;
+
+        append_performance_csv_request(
+            cfg_, static_cast<int>(i + 1), prefix, query,
+            cfg_.performance_path == PerformancePath::Cached ? nullptr : &direct,
+            cfg_.performance_path == PerformancePath::Cached ? &cached : nullptr,
+            total_request_ms, segment_count, structural);
+        std::cout << "[performance request] step=" << (i + 1)
+                  << " path=" << performance_path_name(cfg_.performance_path)
+                  << " ttft_ms=" << (cfg_.performance_path == PerformancePath::Cached
+                          ? cached.decode.ttft_ms : direct.decode.ttft_ms)
+                  << " total_request_ms=" << total_request_ms
+                  << " structural_match=" << (structural ? "true" : "false") << "\n";
+    }
+
+    if (cfg_.performance_path == PerformancePath::Cached) {
+        print_final_summary_begin(
+            manager_.stats(), manager_.max_cache_tokens(), manager_.cached_tokens());
+        manager_.dump_entries();
+        print_final_summary_end();
+    } else if (manager_.size() != 0 || manager_.cached_tokens() != 0) {
+        throw std::runtime_error("non-cached performance path left active cache entries");
+    }
+    std::cout << "[performance final] structural_all_pass="
+              << (structural_all_pass ? "true" : "false")
+              << " cache_entries=" << manager_.size()
+              << " cached_tokens=" << manager_.cached_tokens()
+              << " extra_reference_runs=0\n";
+    return structural_all_pass ? 0 : 3;
 }

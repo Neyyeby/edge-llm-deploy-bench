@@ -37,6 +37,11 @@ void append_csv_request(const Config& cfg, const CacheBudgetPlan& budget_plan,
                         const QueryWorkloadItem& query,
                         const RunResult& baseline,
                         const CachedRequestResult& cached, bool match);
+void append_performance_csv_request(
+    const Config& cfg, int step, const PrefixWorkloadItem& prefix,
+    const QueryWorkloadItem& query, const RunResult* direct,
+    const CachedRequestResult* cached, double total_request_ms,
+    int segment_count, bool structural_match);
 void print_final_summary_begin(const PrefixCacheStats& stats,
                                int64_t max_cache_tokens,
                                int64_t cached_tokens);

@@ -74,9 +74,131 @@ For exact Full hits, `matched_prefix_tokens` can describe the complete resident 
 
 The evaluation target requested CUDA with 99 GPU layers, but runtime logs report `ggml_cuda_init: failed to initialize CUDA`; zero layers were offloaded and the actual backend was CPU. Phase 3 therefore cannot select a final block size, report Jetson GPU performance, or claim TTFT improvement. CUDA backend repair and a native GPU sweep belong to the next stage.
 
+## Phase 4C isolated Jetson CUDA performance method
+
+Phase 4C adds explicit `--block-run-mode performance` and
+`--performance-path monolithic|canonical|cached`. Compatibility remains the
+default and its CSV semantics are unchanged. Each process executes one path:
+Monolithic is the deployment no-cache baseline, Canonical uses the same block
+segmentation without cache I/O, and Cached uses the existing Resident Block
+Cache data plane unchanged. The frozen 28-request Semantic Full Trace is used
+for every B=16/32/64/128 case.
+
+The runner rotates block/path order, starts a dedicated `tegrastats` process,
+validates each 28-row output immediately, preserves valid slow runs, and uses
+three fresh-process repeats with CV-based extensions. CUDA/Orin/25-layer and
+structural gates are required per process. `VDD_IN × runtime` is a sampled
+energy estimate, not a power-meter measurement. Functional Compatibility Rate
+is referenced from Phase 4B and is not rerun as a three-way matrix.
+
+The validity gate requires a normal program completion, exactly 28 unique and
+ordered request rows, finite measurements, CUDA initialization, Orin compute
+capability 8.7, 25/25 layers offloaded, CUDA buffers, no CPU fallback,
+nonzero GR3D activity, and structural pass. Invalid or thermally invalid cases
+are excluded rather than hidden in an aggregate. The 36 formal processes yield
+1008 raw request rows. Aggregating the three repeats by
+`block_size × performance_path × request_id` yields 336 request groups; this is
+not the raw row count. The run-level table has 36 rows and the matrix has 12
+block/path combinations. A former 336-row paired table instead used
+`block_size × repeat_id × request_id` with three paths joined horizontally, so
+the equal count was coincidental; both semantics now have explicit filenames.
+
+Each attempt owns one `tegrastats` PID. The hardened harness records its PID,
+start and stop timestamps, exit status, cleanup result, and log path, verifies
+the process after launch, cleans it from a trap, stops and waits only for that
+PID, and confirms the PID is gone. It never uses a global `killall`. The same
+attempt log supplies a post-run maximum over all reported temperature sensors.
+A case above 75°C is marked `thermal_valid=false`, omitted from statistics, and
+rerun alone after cooling below the resume threshold; its retry count remains
+in the manifest. Old manifest schemas are refused for resume so stale PIDs
+cannot be mistaken for the current collector.
+
+Reports expose all three comparisons: Canonicalization overhead
+(`canonical / monolithic`), Same-plan Cache speedup (`canonical / cached`), and
+Deployment speedup (`monolithic / cached`). Full, Partial, Miss,
+Admission Reject/Fallback, Eviction and Overall strata are separate; Partial
+hits are bucketed by `(0,0.25]`, `(0.25,0.50]`, `(0.50,0.75]`, `(0.75,1.00]`,
+with empty buckets shown as `N/A`. Run-level statistics include repeat count,
+mean, median, stddev, CV, min, max, p50 and p95. Pareto and provisional
+recommendation gates include latency, reuse, miss penalty, overhead, RAM,
+structural pass, repeatability and referenced compatibility, and do not make
+cross-device claims when Jetson clocks are unlocked.
+
+Detailed evidence is kept in
+`docs/stage_5_7_review/phase_4c_block_gpu_performance_sweep.md` and
+`outputs/stage_5_7_block_gpu_performance/summary/`.
+
+Phase 4C completed the 36-process matrix with zero CUDA/structural audit
+errors: 36 valid CUDA runs, 1008 raw request rows, 336 repeat-aggregated request
+groups, no TTFT-driven Repeat 4/5, and no thermal reruns. The maximum observed
+formal runtime temperature was 55.656°C. The full-trace aggregate (three
+repeats × 28 requests) is:
+
+| B | Cached p50/p95 TTFT (ms) | Same-plan | Deployment | Canonical overhead | Miss penalty (ms) | RAM max MiB | GR3D mean |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 55.626 / 166.743 | 1.820x | 0.734x | 72.778 ms / 2.479x | 0.513 | 6025 | 66.0% |
+| 32 | 35.573 / 125.972 | 1.696x | 0.960x | 37.695 ms / 1.767x | 0.478 | 6058 | 65.4% |
+| 64 | 26.425 / 85.861 | 1.713x | 1.315x | 14.880 ms / 1.303x | 0.349 | 6078 | 60.8% |
+| 128 | 26.760 / 92.361 | 1.336x | 1.200x | 5.576 ms / 1.114x | 0.625 | 6113 | 62.7% |
+
+Across the three repeats, Full Hit same-plan speedups are 19.441x, 13.776x,
+14.810x, and 12.034x for B=16/32/64/128. Partial Hit same-plan speedups are
+1.363x, 1.237x, and 1.291x for B=16/32/64; this trace has no B=128 Partial
+sample. Miss penalties versus Canonical are +0.513, +0.478, +0.349, and
++0.625 ms. Average canonical segment counts fall from 10.25 at B=16 to 1.68 at
+B=128, while canonicalization overhead falls from 72.778 ms (2.479x) to 5.576
+ms (1.114x). These strata preserve negative deployment results instead of
+discarding them.
+
+All four sizes remain Pareto-visible. B=64 has the lowest cached p95 and the
+highest overall deployment speedup in this trace, but its Phase 4B functional
+evidence is only an 8-request Mini validation with Clean/Cached sequence rate
+0.750000, not a 28-request Full Compatibility Evaluation. Therefore B=64 is
+only the provisional low-latency candidate under the current Jetson Orin Nano
+performance trace, pending full B64 compatibility evaluation. It is not a
+final, universal, or cross-device best block size. The data was collected at
+roughly 54–56°C with unlocked device clocks; `tegrastats` energy is a sampled
+estimate. Complete raw, run-level, repeat-aggregated, hit-type, prefix-bucket,
+CV, resource, and manifest outputs are kept under
+`outputs/stage_5_7_block_gpu_performance/summary/`.
+
+## B=64 short-prefix insertion correction
+
+Block prefixes shorter than one full block have `full_block_count=0`. They can
+never be indexed, so lookup correctly classifies them as Miss. The old write
+path nevertheless reserved and committed a manager entry; a repeated short
+prefix then collided with that non-indexable entry and failed with
+`reserve_entry called for an existing prefix`. This was an internal contract
+bug, not a performance-policy change.
+
+The corrected path checks that a cacheable full block exists before reserve.
+If not, it reports Miss plus admission rejection/fallback, performs uncached
+canonical prefill, removes the worker sequence, and leaves entry count, cached
+tokens, peak tokens, and cache sequence allocation unchanged. Repeating the
+same short request remains an uncached Miss. Full/Partial/Miss semantics for
+cacheable prefixes and the Block Hash, longest match, copy range, LRU,
+admission budget, eviction, promotion, and rollback algorithms are unchanged.
+The rule is generic for `prefix_len < B`: B=64 exposed the failure in this
+trace, and B=128 receives the same protection.
+
+The model-free component test covers repeated 51-token requests at B=64 and
+the 63/64 boundary, including no insertion, occupancy change, admission, or
+sequence-ID leak. The test suite now has 226 deterministic checks. Manifest
+time ordering shows two failing B64 Cached warmups at 17:39, a successful
+post-fix warmup at 17:47, and all B64 formal cases beginning at 17:53 or later;
+therefore the formal B64 performance matrix was collected after the runtime
+fix. Older formal CSVs retained a misleading `admitted` telemetry label on
+these no-occupancy short misses; the current path explicitly records rejection.
+The hardened harness subsequently completed one short warmup and two B64
+Cached CUDA smokes. Both 28-request smokes were structural passes, every short
+prefix was a rejected uncached Miss without occupancy change, and the two
+per-request cache-decision sequences were identical
+(`b64_smoke_repeatability=true`). All three collector PIDs were stopped and
+waited successfully; the highest observed smoke temperature was 54.031°C.
+
 ## Phase 4B native Jetson Block CUDA validation
 
-Block mode was validated outside the Codex device sandbox on the Jetson Orin CUDA backend. Every formal case detected Orin compute capability 8.7, offloaded 25/25 layers, allocated CUDA model/KV/compute buffers, avoided CPU fallback, and produced nonzero GR3D activity. Legacy remains frozen: its CUDA Direct/Cached `[To]/[The]` mismatch is an independent follow-up and was neither run nor modified in Phase 4B.
+Block mode was validated outside the Codex device sandbox on the Jetson Orin CUDA backend. Every formal case detected Orin compute capability 8.7, offloaded 25/25 layers, allocated CUDA model/KV/compute buffers, avoided CPU fallback, and produced nonzero GR3D activity. Legacy remains frozen: its CUDA Direct/Cached `[To]/[The]` mismatch is an independent follow-up and was neither run nor modified in Phase 4B or Phase 4C/4D.
 
 | workload | B | requests | Full/Partial/Miss | structural | Clean/Cached first | Clean/Cached sequence | maximum observed logit diff | mismatch requests | repeatability | GR3D max |
 |---|---:|---:|---:|---:|---:|---:|---:|---|---|---:|

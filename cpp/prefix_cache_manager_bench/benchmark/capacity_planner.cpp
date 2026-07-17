@@ -218,6 +218,13 @@ ContextCapacityPlan make_context_capacity_plan(
     plan.cached_n_seq_max =
         static_cast<uint32_t>(cfg.max_cache_entries + 1);
 
+    if (cfg.block_run_mode == BlockRunMode::Performance
+        && cfg.performance_path != PerformancePath::Cached) {
+        plan.required_cache_budget_tokens = 0;
+        plan.required_total_ctx_tokens = plan.required_worker_seq_tokens;
+        plan.cached_n_seq_max = 1;
+    }
+
     plan.estimated_min_cached_ctx =
         plan.required_total_ctx_tokens;
 

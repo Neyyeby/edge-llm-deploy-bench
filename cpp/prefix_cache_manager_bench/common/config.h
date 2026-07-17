@@ -4,14 +4,20 @@
 
 enum class PrefixCacheMode { Legacy, Block };
 enum class BlockValidationPolicy { Compatibility, Strict };
+enum class BlockRunMode { Compatibility, Performance };
+enum class PerformancePath { Monolithic, Canonical, Cached };
 
 const char* prefix_cache_mode_name(PrefixCacheMode mode);
 const char* block_validation_policy_name(BlockValidationPolicy policy);
+const char* block_run_mode_name(BlockRunMode mode);
+const char* performance_path_name(PerformancePath path);
 
 struct Config {
     PrefixCacheMode prefix_cache_mode = PrefixCacheMode::Legacy;
     int block_size = 32;
     BlockValidationPolicy block_validation_policy = BlockValidationPolicy::Compatibility;
+    BlockRunMode block_run_mode = BlockRunMode::Compatibility;
+    PerformancePath performance_path = PerformancePath::Monolithic;
     std::string model_path;
     std::string prefix_file = "prompts/cache/prefix_corpus_long.txt";
     std::string query_file = "prompts/cache/query_1.txt";
@@ -26,6 +32,7 @@ struct Config {
     std::string csv_out;
     std::string case_name = "prefix_cache_manager";
     int repeat_id = 0;
+    int run_order = 0;
 
     std::string workload_mode = "smoke";
     int num_prefixes = 16;

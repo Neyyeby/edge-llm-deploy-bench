@@ -3,6 +3,19 @@
 #include <cstddef>
 #include <stdexcept>
 
+bool block_prefix_has_cacheable_block(
+    int prefix_tokens,
+    int block_size
+) {
+    if (prefix_tokens < 0) {
+        throw std::runtime_error("prefix_tokens must be non-negative");
+    }
+    if (block_size <= 0) {
+        throw std::runtime_error("block_size must be positive");
+    }
+    return prefix_tokens / block_size > 0;
+}
+
 CanonicalPrefillPlan build_canonical_prefill_plan(
     int prefix_tokens,
     int block_size

@@ -1,5 +1,6 @@
 #include "block_prefix_index.h"
 #include "canonical_prefill_plan.h"
+#include "prefix_cache_manager.h"
 
 #include <functional>
 #include <iostream>
@@ -239,6 +240,60 @@ void test_canonical_prefill_plan() {
                   "coverage validation");
 }
 
+void test_short_block_prefix_bypasses_cache_admission() {
+    constexpr int block_size = 64;
+    const auto tokens = make_tokens(51);
+    const std::string cache_namespace = "block-cache-test-b64";
+    PrefixCacheManager manager(2, 2048);
+    const llama_seq_id worker_seq_id = manager.worker_seq_id();
+
+    const auto chain = build_block_hash_chain(tokens, block_size, cache_namespace);
+    expect(chain.full_block_count == 0, "B64 short prefix has zero complete blocks");
+    expect(!block_prefix_has_cacheable_block(static_cast<int>(tokens.size()), block_size),
+           "B64 short prefix is not cache-admissible");
+
+    for (int request = 0; request < 2; ++request) {
+        manager.begin_request();
+        const PrefixMatchResult lookup = manager.find_longest_block_match(
+            tokens, block_size, cache_namespace);
+        expect(lookup.match_type == PrefixMatchType::Miss,
+               "repeated B64 short request remains an uncached miss");
+        expect(lookup.matched_blocks == 0 && lookup.matched_tokens == 0,
+               "B64 short miss has no matched block range");
+        if (block_prefix_has_cacheable_block(static_cast<int>(tokens.size()), block_size)) {
+            throw std::runtime_error("short prefix unexpectedly entered admission path");
+        }
+        manager.record_complete_miss();
+        expect(manager.size() == 0, "short miss does not create a cache entry");
+        expect(manager.cached_tokens() == 0, "short miss does not consume cache tokens");
+        expect(manager.worker_seq_id() == worker_seq_id,
+               "short miss does not leak or reassign a sequence id");
+        manager.validate_invariants();
+    }
+
+    expect(manager.stats().complete_misses == 2,
+           "both repeated short requests are counted as misses");
+    expect(manager.stats().admission_rejects == 0,
+           "short requests bypass admission instead of repeated rejection");
+    expect(manager.stats().inserts == 0, "short requests do not record cache inserts");
+    expect(manager.peak_cached_tokens() == 0, "short requests do not raise peak cache tokens");
+    expect(!block_prefix_has_cacheable_block(63, block_size),
+           "B64 boundary length 63 remains non-cacheable");
+    expect(block_prefix_has_cacheable_block(64, block_size),
+           "one complete B64 block remains cache-admissible");
+
+    const auto full_block_tokens = make_tokens(64);
+    const PrefixInsertReservation reservation = manager.reserve_entry(
+        "first-cacheable-b64-prefix", full_block_tokens);
+    expect(reservation.admitted, "first complete B64 block can enter admission");
+    expect(reservation.cache_seq_id == 0,
+           "short-prefix bypass did not consume the first cache sequence id");
+    manager.rollback_insert("first-cacheable-b64-prefix");
+    expect(manager.size() == 0 && manager.cached_tokens() == 0,
+           "cacheable boundary reservation rolls back cleanly");
+    manager.validate_invariants();
+}
+
 }  // namespace
 
 int main() {
@@ -247,6 +302,7 @@ int main() {
         test_hash_determinism_and_chaining();
         test_longest_block_prefix();
         test_canonical_prefill_plan();
+        test_short_block_prefix_bypasses_cache_admission();
         std::cout << "[block prefix components] all " << checks
                   << " deterministic checks passed\n";
         return 0;

@@ -11,6 +11,17 @@ const char* prefix_cache_mode_name(PrefixCacheMode mode) {
 const char* block_validation_policy_name(BlockValidationPolicy policy) {
     return policy == BlockValidationPolicy::Strict ? "strict" : "compatibility";
 }
+const char* block_run_mode_name(BlockRunMode mode) {
+    return mode == BlockRunMode::Performance ? "performance" : "compatibility";
+}
+const char* performance_path_name(PerformancePath path) {
+    switch (path) {
+        case PerformancePath::Monolithic: return "monolithic";
+        case PerformancePath::Canonical: return "canonical";
+        case PerformancePath::Cached: return "cached";
+    }
+    return "unknown";
+}
 
 void print_help(const char* prog) {
     std::cout
@@ -20,6 +31,8 @@ void print_help(const char* prog) {
         << "  --prefix-cache-mode <mode> legacy or block (default: legacy)\n"
         << "  --block-size <int>         Logical block size (default: 32)\n"
         << "  --block-validation <mode>  compatibility (performance-first resident-cache evaluation) or strict (numerical invariance diagnostic)\n"
+        << "  --block-run-mode <mode>    compatibility or performance (default: compatibility)\n"
+        << "  --performance-path <path>  monolithic, canonical or cached; block performance mode only\n"
         << "  --prefix-file <path>      Prefix corpus text file\n"
         << "  --query-file <path>       Query text file\n"
         << "  --ctx <int>               Context length\n"
@@ -30,6 +43,7 @@ void print_help(const char* prog) {
         << "  --csv-out <path>        Append per-request benchmark result to CSV\n"
         << "  --case-name <name>      Case name written to CSV\n"
         << "  --repeat-id <int>       Repeat id written to CSV\n"
+        << "  --run-order <int>       Process order written to Performance CSV\n"
         << "  --workload-mode <mode>   smoke, synthetic or semantic\n"
         << "  --num-prefixes <int>     Number of synthetic prefixes\n"
         << "  --prefix-min-len <int>   Minimum synthetic prefix length\n"
@@ -50,6 +64,7 @@ void print_help(const char* prog) {
 
 Config parse_args(int argc, char** argv) {
     Config cfg;
+    bool performance_path_set = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -75,6 +90,18 @@ Config parse_args(int argc, char** argv) {
             if (value == "compatibility") cfg.block_validation_policy = BlockValidationPolicy::Compatibility;
             else if (value == "strict") cfg.block_validation_policy = BlockValidationPolicy::Strict;
             else throw std::runtime_error("--block-validation must be compatibility or strict");
+        } else if (arg == "--block-run-mode") {
+            const std::string value = require_value(arg);
+            if (value == "compatibility") cfg.block_run_mode = BlockRunMode::Compatibility;
+            else if (value == "performance") cfg.block_run_mode = BlockRunMode::Performance;
+            else throw std::runtime_error("--block-run-mode must be compatibility or performance");
+        } else if (arg == "--performance-path") {
+            const std::string value = require_value(arg);
+            performance_path_set = true;
+            if (value == "monolithic") cfg.performance_path = PerformancePath::Monolithic;
+            else if (value == "canonical") cfg.performance_path = PerformancePath::Canonical;
+            else if (value == "cached") cfg.performance_path = PerformancePath::Cached;
+            else throw std::runtime_error("--performance-path must be monolithic, canonical or cached");
         } else if (arg == "--prefix-file") {
             cfg.prefix_file = require_value(arg);
         } else if (arg == "--query-file") {
@@ -95,6 +122,8 @@ Config parse_args(int argc, char** argv) {
             cfg.case_name = require_value(arg);
         } else if (arg == "--repeat-id") {
             cfg.repeat_id = std::stoi(require_value(arg));
+        } else if (arg == "--run-order") {
+            cfg.run_order = std::stoi(require_value(arg));
         } else if (arg == "--workload-mode") {
             cfg.workload_mode = require_value(arg);
         } else if (arg == "--num-prefixes") {
@@ -207,6 +236,16 @@ Config parse_args(int argc, char** argv) {
     }
     if (cfg.repeat_id < 0) {
         throw std::runtime_error("--repeat-id must be non-negative");
+    }
+    if (cfg.run_order < 0) {
+        throw std::runtime_error("--run-order must be non-negative");
+    }
+    if (cfg.block_run_mode == BlockRunMode::Performance
+        && cfg.prefix_cache_mode != PrefixCacheMode::Block) {
+        throw std::runtime_error("--block-run-mode performance requires --prefix-cache-mode block");
+    }
+    if (performance_path_set && cfg.block_run_mode != BlockRunMode::Performance) {
+        throw std::runtime_error("--performance-path requires --block-run-mode performance");
     }
     return cfg;
 }

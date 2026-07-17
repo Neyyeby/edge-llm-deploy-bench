@@ -22,6 +22,8 @@ struct DecodeResult {
 
 struct RunResult {
     EvalStats prompt_eval;
+    double prefix_prefill_ms = 0.0;
+    double query_eval_ms = 0.0;
     DecodeResult decode;
     std::string output_text;
     std::vector<float> first_token_logits;
@@ -122,6 +124,7 @@ struct CachedRequestResult {
     llama_seq_id cache_seq_id = -1;
     llama_seq_id worker_seq_id = -1;
     double prefix_build_ms = 0.0;
+    double lookup_ms = 0.0;
     double fallback_prefix_eval_ms = 0.0;
     double seq_copy_ms = 0.0;
     double query_eval_ms = 0.0;
@@ -134,6 +137,8 @@ struct CachedRequestResult {
     bool worker_remove_ok = false;
     int64_t cached_tokens_before = 0;
     int64_t cached_tokens_after = 0;
+    int cache_entries_before = 0;
+    int cache_entries_after = 0;
     int64_t peak_cached_tokens = 0;
     DecodeResult decode;
     std::string output_text;

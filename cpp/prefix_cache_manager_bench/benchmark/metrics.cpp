@@ -608,6 +608,76 @@ void append_csv_request(
         << "\n";
 }
 
+void append_performance_csv_request(
+    const Config& cfg,
+    int step,
+    const PrefixWorkloadItem& prefix,
+    const QueryWorkloadItem& query,
+    const RunResult* direct,
+    const CachedRequestResult* cached,
+    double total_request_ms,
+    int segment_count,
+    bool structural_match
+) {
+    if (cfg.csv_out.empty()) return;
+
+    bool need_header = true;
+    {
+        std::ifstream check(cfg.csv_out);
+        need_header = !check.good()
+            || check.peek() == std::ifstream::traits_type::eof();
+    }
+    std::ofstream ofs(cfg.csv_out, std::ios::app);
+    if (!ofs) throw std::runtime_error("failed to open csv_out: " + cfg.csv_out);
+
+    if (need_header) {
+        ofs << "case_name,repeat_id,run_order,workload_name,performance_path,block_size,"
+            << "request_id,prefix_id,query_id,prefix_tokens,query_tokens,segment_count,"
+            << "lookup_result,matched_blocks,matched_tokens,reuse_ratio,"
+            << "cache_entries_before,cache_entries_after,cached_tokens_before,cached_tokens_after,"
+            << "evicted,admission_result,ttft_ms,prefix_prefill_ms,lookup_ms,seq_copy_ms,"
+            << "suffix_prefill_ms,prefix_build_ms,query_eval_ms,decode_ms,total_request_ms,"
+            << "generated_tokens,backend_actual,gpu_layers_offloaded,gr3d_mean,gr3d_max,"
+            << "ram_max_mib,temperature_max_c,power_mean_mw,structural_match\n";
+    }
+
+    const auto blank = [&]() { ofs << ','; };
+    const DecodeResult& decode = direct ? direct->decode : cached->decode;
+    ofs << csv_escape(cfg.case_name) << ',' << cfg.repeat_id << ',' << cfg.run_order << ','
+        << csv_escape(cfg.workload_mode) << ',' << performance_path_name(cfg.performance_path) << ','
+        << cfg.block_size << ',' << step << ',' << csv_escape(prefix.prefix_name) << ','
+        << csv_escape(query.query_name) << ',' << prefix.prefix_tokens.size() << ','
+        << query.query_tokens.size() << ',' << segment_count << ',';
+
+    if (cached) {
+        ofs << prefix_match_type_to_string(cached->applied_match_type) << ','
+            << cached->matched_blocks << ',' << cached->matched_prefix_tokens << ','
+            << cached->prefix_reuse_ratio << ',' << cached->cache_entries_before << ','
+            << cached->cache_entries_after << ',' << cached->cached_tokens_before << ','
+            << cached->cached_tokens_after << ',' << (cached->evicted ? 1 : 0) << ','
+            << (cached->admission_rejected ? "rejected" : "admitted") << ','
+            << cached->decode.ttft_ms << ',';
+        blank();
+        ofs << cached->lookup_ms << ',' << cached->seq_copy_ms << ','
+            << (cached->fallback_to_uncached ? cached->fallback_prefix_eval_ms
+                                             : cached->unmatched_prefix_eval_ms) << ','
+            << cached->prefix_build_ms << ',' << cached->query_eval_ms << ','
+            << cached->decode.total_decode_ms << ',' << total_request_ms << ','
+            << cached->decode.generated_tokens.size() << ',';
+    } else {
+        blank(); blank(); blank(); blank(); blank(); blank(); blank(); blank(); blank(); blank();
+        ofs << direct->decode.ttft_ms << ',' << direct->prefix_prefill_ms << ',';
+        blank(); blank(); blank(); blank();
+        ofs << direct->query_eval_ms << ',' << direct->decode.total_decode_ms << ','
+            << total_request_ms << ',' << direct->decode.generated_tokens.size() << ',';
+    }
+
+    // Backend and tegrastats are process-level observations. The sweep summarizer
+    // joins them into the request-level aggregate after validating each process.
+    blank(); blank(); blank(); blank(); blank(); blank(); blank();
+    ofs << (structural_match ? 1 : 0) << '\n';
+}
+
 void print_final_summary_begin(
     const PrefixCacheStats& s,
     int64_t max_cache_tokens,

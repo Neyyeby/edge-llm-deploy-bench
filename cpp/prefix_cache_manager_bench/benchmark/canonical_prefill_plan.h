@@ -24,4 +24,9 @@ CanonicalPrefillPlan build_canonical_prefill_plan(
     int block_size
 );
 
+bool block_prefix_has_cacheable_block(
+    int prefix_tokens,
+    int block_size
+);
+
 void validate_canonical_prefill_plan(const CanonicalPrefillPlan& plan);
