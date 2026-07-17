@@ -1,0 +1,1 @@
+BETA CLASSIFICATION DOMAIN. This independent prefix has no shared introductory template. Labels are stable, warning, and failure. A temperature below 70 is stable, 70 through 84 is warning, and 85 or above is failure. Return the requested label exactly.

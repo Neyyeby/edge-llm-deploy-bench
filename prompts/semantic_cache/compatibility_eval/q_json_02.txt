@@ -1,0 +1,1 @@
+调用 inspect_device 查询 memory 的 full 信息，只输出合法 JSON。

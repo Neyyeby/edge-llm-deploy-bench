@@ -8,6 +8,9 @@
 const char* prefix_cache_mode_name(PrefixCacheMode mode) {
     return mode == PrefixCacheMode::Block ? "block" : "legacy";
 }
+const char* block_validation_policy_name(BlockValidationPolicy policy) {
+    return policy == BlockValidationPolicy::Strict ? "strict" : "compatibility";
+}
 
 void print_help(const char* prog) {
     std::cout
@@ -16,6 +19,7 @@ void print_help(const char* prog) {
         << "  --model <path>            GGUF model path\n"
         << "  --prefix-cache-mode <mode> legacy or block (default: legacy)\n"
         << "  --block-size <int>         Logical block size (default: 32)\n"
+        << "  --block-validation <mode>  compatibility (performance-first resident-cache evaluation) or strict (numerical invariance diagnostic)\n"
         << "  --prefix-file <path>      Prefix corpus text file\n"
         << "  --query-file <path>       Query text file\n"
         << "  --ctx <int>               Context length\n"
@@ -66,6 +70,11 @@ Config parse_args(int argc, char** argv) {
             else throw std::runtime_error("--prefix-cache-mode must be legacy or block");
         } else if (arg == "--block-size") {
             cfg.block_size = std::stoi(require_value(arg));
+        } else if (arg == "--block-validation") {
+            const std::string value = require_value(arg);
+            if (value == "compatibility") cfg.block_validation_policy = BlockValidationPolicy::Compatibility;
+            else if (value == "strict") cfg.block_validation_policy = BlockValidationPolicy::Strict;
+            else throw std::runtime_error("--block-validation must be compatibility or strict");
         } else if (arg == "--prefix-file") {
             cfg.prefix_file = require_value(arg);
         } else if (arg == "--query-file") {

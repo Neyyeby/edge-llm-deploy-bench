@@ -1,0 +1,1 @@
+ALPHA COMPATIBILITY DOMAIN. This isolated prefix begins with a deliberately distinct token chain. Facts: alpha_device=Jetson; alpha_mode=offline; alpha_result=ready. Answer only from this context. Preserve deterministic formatting and do not invent measurements.

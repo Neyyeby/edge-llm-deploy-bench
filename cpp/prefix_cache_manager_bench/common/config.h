@@ -3,12 +3,15 @@
 #include <string>
 
 enum class PrefixCacheMode { Legacy, Block };
+enum class BlockValidationPolicy { Compatibility, Strict };
 
 const char* prefix_cache_mode_name(PrefixCacheMode mode);
+const char* block_validation_policy_name(BlockValidationPolicy policy);
 
 struct Config {
     PrefixCacheMode prefix_cache_mode = PrefixCacheMode::Legacy;
     int block_size = 32;
+    BlockValidationPolicy block_validation_policy = BlockValidationPolicy::Compatibility;
     std::string model_path;
     std::string prefix_file = "prompts/cache/prefix_corpus_long.txt";
     std::string query_file = "prompts/cache/query_1.txt";

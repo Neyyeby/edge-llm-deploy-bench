@@ -1,0 +1,1 @@
+用 JSON 返回字段 status 和 cache_enabled，值分别为 ok 和 true。

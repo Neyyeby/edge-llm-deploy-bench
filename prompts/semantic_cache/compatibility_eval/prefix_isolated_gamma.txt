@@ -1,0 +1,1 @@
+GAMMA JSON TOOL DOMAIN. Use tool inspect_device with arguments device and detail. Valid devices are cpu, gpu, and memory. Valid detail values are summary and full. Output valid compact JSON only when a tool call is requested.

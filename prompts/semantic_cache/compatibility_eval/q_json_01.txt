@@ -1,0 +1,1 @@
+调用 inspect_device 查询 gpu 的 summary，只输出合法 JSON。

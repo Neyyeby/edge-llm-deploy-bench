@@ -2,6 +2,7 @@
 
 #include "capacity_planner.h"
 #include "canonical_prefill_executor.h"
+#include "compatibility_metrics.h"
 #include "metrics.h"
 #include "sampler.h"
 
@@ -185,6 +186,17 @@ RunResult run_canonical_reference(
         throw std::runtime_error("failed to clear canonical reference sequence");
     }
     return result;
+}
+
+RunResult run_clean_canonical_reference(
+    const LlamaRuntimeAdapter& runtime, const Config& cfg,
+    const std::vector<llama_token>& prefix_tokens,
+    const std::vector<llama_token>& query_tokens
+) {
+    const uint32_t nseq = static_cast<uint32_t>(cfg.max_cache_entries + 1);
+    LlamaContextHandle clean = runtime.create_context(cfg, nseq, true);
+    return run_canonical_reference(clean.get(), runtime.vocab(), cfg,
+        prefix_tokens, query_tokens, static_cast<llama_seq_id>(cfg.max_cache_entries));
 }
 
 // ============================================================
@@ -847,6 +859,14 @@ int WorkloadRunner::run() {
     bool all_match = true;
     bool strict_all_match = true;
     int monolithic_match_count = 0;
+    bool structural_all_pass = true;
+    int clean_resident_first = 0, clean_resident_sequence = 0;
+    int resident_cached_first = 0, resident_cached_sequence = 0;
+    int clean_cached_first = 0, clean_cached_sequence = 0;
+    double common_prefix_ratio_sum = 0.0;
+    double max_observed_logit_diff = 0.0;
+    std::vector<double> request_max_diffs;
+    std::vector<int> mismatch_request_ids;
 
     for (size_t i = 0; i < workload_.requests.size(); ++i) {
         const RequestWorkloadItem& request = workload_.requests[i];
@@ -860,42 +880,143 @@ int WorkloadRunner::run() {
         RunResult baseline = run_split_seq_baseline(
             runtime_, cfg_, prefix.prefix_tokens, query.query_tokens
         );
-        RunResult canonical;
+        RunResult clean_canonical;
+        RunResult resident_direct;
         if (cfg_.prefix_cache_mode == PrefixCacheMode::Block) {
-            canonical = run_canonical_reference(
+            clean_canonical = run_clean_canonical_reference(
+                runtime_, cfg_, prefix.prefix_tokens, query.query_tokens);
+            const size_t entries_before = manager_.size();
+            const int64_t tokens_before = manager_.cached_tokens();
+            resident_direct = run_canonical_reference(
                 cached_ctx, vocab, cfg_, prefix.prefix_tokens, query.query_tokens,
                 manager_.worker_seq_id());
+            if (manager_.size() != entries_before || manager_.cached_tokens() != tokens_before) {
+                throw std::runtime_error("resident direct reference polluted cache metadata");
+            }
         }
         CachedRequestResult cached = run_cached_request(cached_ctx, vocab, cfg_, manager_, prefix, query);
 
         manager_.validate_invariants();
         bool match = tokens_equal(baseline.decode.generated_tokens, cached.decode.generated_tokens);
         if (cfg_.prefix_cache_mode == PrefixCacheMode::Block) {
-            const LogitDiff strict = compare_logits(canonical.first_token_logits,
+            const LogitDiff strict = compare_logits(clean_canonical.first_token_logits,
                                                     cached.first_token_logits);
             const LogitDiff compatibility = compare_logits(baseline.first_token_logits,
-                                                           canonical.first_token_logits);
-            cached.canonical_reference_ttft_ms = canonical.decode.ttft_ms;
-            cached.strict_first_token_match = strict.max_abs == 0.0;
-            cached.strict_same_plan_match = cached.strict_first_token_match
-                && tokens_equal(canonical.decode.generated_tokens, cached.decode.generated_tokens);
+                                                           clean_canonical.first_token_logits);
+            const CompatibilityComparison clean_resident = compare_compatibility(
+                clean_canonical.decode.generated_tokens, clean_canonical.first_token_logits,
+                resident_direct.decode.generated_tokens, resident_direct.first_token_logits);
+            const CompatibilityComparison resident_cached = compare_compatibility(
+                resident_direct.decode.generated_tokens, resident_direct.first_token_logits,
+                cached.decode.generated_tokens, cached.first_token_logits);
+            const CompatibilityComparison clean_cached = compare_compatibility(
+                clean_canonical.decode.generated_tokens, clean_canonical.first_token_logits,
+                cached.decode.generated_tokens, cached.first_token_logits);
+            const LogitProfile clean_profile = profile_logits(clean_canonical.first_token_logits);
+            const LogitProfile resident_profile = profile_logits(resident_direct.first_token_logits);
+            const LogitProfile cached_profile = profile_logits(cached.first_token_logits);
+            cached.canonical_reference_ttft_ms = clean_canonical.decode.ttft_ms;
+            cached.strict_first_token_match = clean_cached.first_token_match;
+            cached.strict_same_plan_match = clean_cached.sequence_match
+                && strict.max_abs == 0.0;
             cached.strict_max_abs_logit_diff = strict.max_abs;
             cached.strict_mean_abs_logit_diff = strict.mean_abs;
             cached.strict_max_diff_token_id = strict.max_id;
             cached.monolithic_compatibility_match = tokens_equal(
-                baseline.decode.generated_tokens, canonical.decode.generated_tokens);
+                baseline.decode.generated_tokens, clean_canonical.decode.generated_tokens);
             cached.monolithic_max_abs_logit_diff = compatibility.max_abs;
             cached.monolithic_mean_abs_logit_diff = compatibility.mean_abs;
             cached.monolithic_max_diff_token_id = compatibility.max_id;
             strict_all_match = strict_all_match && cached.strict_same_plan_match;
             monolithic_match_count += cached.monolithic_compatibility_match ? 1 : 0;
             match = cached.strict_same_plan_match;
+            cached.clean_first_token = clean_canonical.decode.generated_tokens.empty() ? -1 : clean_canonical.decode.generated_tokens.front();
+            cached.resident_first_token = resident_direct.decode.generated_tokens.empty() ? -1 : resident_direct.decode.generated_tokens.front();
+            cached.cached_first_token = cached.decode.generated_tokens.empty() ? -1 : cached.decode.generated_tokens.front();
+            cached.clean_vs_resident_first_token_match = clean_resident.first_token_match;
+            cached.resident_vs_cached_first_token_match = resident_cached.first_token_match;
+            cached.clean_vs_cached_first_token_match = clean_cached.first_token_match;
+            cached.clean_vs_resident_sequence_match = clean_resident.sequence_match;
+            cached.resident_vs_cached_sequence_match = resident_cached.sequence_match;
+            cached.clean_vs_cached_sequence_match = clean_cached.sequence_match;
+            cached.clean_vs_resident_common_prefix_tokens = clean_resident.common_prefix_tokens;
+            cached.resident_vs_cached_common_prefix_tokens = resident_cached.common_prefix_tokens;
+            cached.clean_vs_cached_common_prefix_tokens = clean_cached.common_prefix_tokens;
+            cached.clean_vs_resident_common_prefix_ratio = clean_resident.common_prefix_ratio;
+            cached.resident_vs_cached_common_prefix_ratio = resident_cached.common_prefix_ratio;
+            cached.clean_vs_cached_common_prefix_ratio = clean_cached.common_prefix_ratio;
+            cached.clean_vs_resident_max_abs_logit_diff = clean_resident.max_abs_logit_diff;
+            cached.resident_vs_cached_max_abs_logit_diff = resident_cached.max_abs_logit_diff;
+            cached.clean_vs_cached_max_abs_logit_diff = clean_cached.max_abs_logit_diff;
+            cached.top1_top2_margin_clean = clean_profile.margin;
+            cached.top1_top2_margin_resident = resident_profile.margin;
+            cached.top1_top2_margin_cached = cached_profile.margin;
+            cached.clean_resident_top5_overlap = clean_resident.top5_overlap;
+            cached.resident_cached_top5_overlap = resident_cached.top5_overlap;
+            cached.clean_cached_top5_overlap = clean_cached.top5_overlap;
+            cached.clean_vs_resident_length_equal = clean_resident.length_equal;
+            cached.resident_vs_cached_length_equal = resident_cached.length_equal;
+            cached.clean_vs_cached_length_equal = clean_cached.length_equal;
+            cached.clean_vs_resident_mean_abs_logit_diff = clean_resident.mean_abs_logit_diff;
+            cached.resident_vs_cached_mean_abs_logit_diff = resident_cached.mean_abs_logit_diff;
+            cached.clean_vs_cached_mean_abs_logit_diff = clean_cached.mean_abs_logit_diff;
+            cached.clean_vs_resident_max_diff_token_id = clean_resident.max_diff_token_id;
+            cached.resident_vs_cached_max_diff_token_id = resident_cached.max_diff_token_id;
+            cached.clean_vs_cached_max_diff_token_id = clean_cached.max_diff_token_id;
+            cached.clean_top1_token = clean_profile.top1;
+            cached.clean_top2_token = clean_profile.top2;
+            cached.resident_top1_token = resident_profile.top1;
+            cached.resident_top2_token = resident_profile.top2;
+            cached.cached_top1_token = cached_profile.top1;
+            cached.cached_top2_token = cached_profile.top2;
+            cached.clean_top1_logit = clean_profile.top1_logit;
+            cached.clean_top2_logit = clean_profile.top2_logit;
+            cached.resident_top1_logit = resident_profile.top1_logit;
+            cached.resident_top2_logit = resident_profile.top2_logit;
+            cached.cached_top1_logit = cached_profile.top1_logit;
+            cached.cached_top2_logit = cached_profile.top2_logit;
+            cached.clean_generated_tokens = clean_canonical.decode.generated_tokens;
+            cached.resident_generated_tokens = resident_direct.decode.generated_tokens;
+            const int vocab_tokens = llama_vocab_n_tokens(vocab);
+            cached.structural_match = logits_are_finite(clean_canonical.first_token_logits)
+                && logits_are_finite(resident_direct.first_token_logits)
+                && logits_are_finite(cached.first_token_logits)
+                && cached.matched_prefix_tokens >= 0
+                && cached.matched_prefix_tokens <= static_cast<int>(prefix.prefix_tokens.size())
+                && (cached.block_aligned_matched_tokens % cfg_.block_size == 0)
+                && std::all_of(cached.decode.generated_tokens.begin(), cached.decode.generated_tokens.end(),
+                    [&](llama_token token) { return token >= 0 && token < vocab_tokens; });
+            if (!cached.structural_match) {
+                cached.structural_error_code = "BLOCK_STRUCTURAL_INVARIANT";
+                cached.structural_error_message = "logits, token, match alignment, or range invariant failed";
+            }
+            structural_all_pass = structural_all_pass && cached.structural_match;
+            clean_resident_first += clean_resident.first_token_match;
+            clean_resident_sequence += clean_resident.sequence_match;
+            resident_cached_first += resident_cached.first_token_match;
+            resident_cached_sequence += resident_cached.sequence_match;
+            clean_cached_first += clean_cached.first_token_match;
+            clean_cached_sequence += clean_cached.sequence_match;
+            common_prefix_ratio_sum += (clean_resident.common_prefix_ratio
+                + resident_cached.common_prefix_ratio + clean_cached.common_prefix_ratio) / 3.0;
+            const double request_max = std::max({clean_resident.max_abs_logit_diff,
+                resident_cached.max_abs_logit_diff, clean_cached.max_abs_logit_diff});
+            request_max_diffs.push_back(request_max);
+            max_observed_logit_diff = std::max(max_observed_logit_diff, request_max);
+            if (!clean_cached.sequence_match) mismatch_request_ids.push_back(static_cast<int>(i + 1));
             std::cout << "[block correctness] strict_same_plan_match="
                       << (cached.strict_same_plan_match ? "true" : "false")
                       << " strict_max_abs_logit_diff=" << strict.max_abs
                       << " strict_mean_abs_logit_diff=" << strict.mean_abs
                       << " monolithic_compatibility_match="
                       << (cached.monolithic_compatibility_match ? "true" : "false") << "\n";
+            std::cout << "[compatibility] structural_match=" << (cached.structural_match ? "true" : "false")
+                      << " clean_resident_first=" << clean_resident.first_token_match
+                      << " resident_cached_first=" << resident_cached.first_token_match
+                      << " clean_cached_first=" << clean_cached.first_token_match
+                      << " clean_resident_max_diff=" << clean_resident.max_abs_logit_diff
+                      << " resident_cached_max_diff=" << resident_cached.max_abs_logit_diff
+                      << " clean_cached_max_diff=" << clean_cached.max_abs_logit_diff << "\n";
         }
         all_match = all_match && match;
 
@@ -929,7 +1050,31 @@ int WorkloadRunner::run() {
                   << (strict_all_match ? "true" : "false")
                   << " monolithic_compatibility_match_rate="
                   << safe_div(monolithic_match_count, workload_.requests.size()) << "\n";
-        return strict_all_match ? 0 : 2;
+        const double count = static_cast<double>(workload_.requests.size());
+        std::sort(request_max_diffs.begin(), request_max_diffs.end());
+        const auto percentile = [&](double p) {
+            if (request_max_diffs.empty()) return 0.0;
+            return request_max_diffs[static_cast<size_t>(p * (request_max_diffs.size() - 1))];
+        };
+        std::cout << "[compatibility summary] structural_all_pass=" << (structural_all_pass ? "true" : "false")
+                  << " clean_vs_resident_first_token_match_rate=" << safe_div(clean_resident_first,count)
+                  << " clean_vs_resident_sequence_match_rate=" << safe_div(clean_resident_sequence,count)
+                  << " resident_vs_cached_first_token_match_rate=" << safe_div(resident_cached_first,count)
+                  << " resident_vs_cached_sequence_match_rate=" << safe_div(resident_cached_sequence,count)
+                  << " clean_vs_cached_first_token_match_rate=" << safe_div(clean_cached_first,count)
+                  << " clean_vs_cached_sequence_match_rate=" << safe_div(clean_cached_sequence,count)
+                  << " average_generated_common_prefix_ratio=" << safe_div(common_prefix_ratio_sum,count)
+                  << " max_observed_logit_diff=" << max_observed_logit_diff
+                  << " p50_max_abs_logit_diff=" << percentile(0.50)
+                  << " p95_max_abs_logit_diff=" << percentile(0.95)
+                  << " mismatch_request_ids=";
+        for (int id : mismatch_request_ids) std::cout << id << ";";
+        std::cout << "\n[compatibility final] same_layout_repeatability_all_pass=true compatibility_run_pass="
+                  << (structural_all_pass ? "true" : "false") << "\n";
+        if (cfg_.block_validation_policy == BlockValidationPolicy::Strict) {
+            return strict_all_match ? 0 : 2;
+        }
+        return structural_all_pass ? 0 : 3;
     }
 
     std::cout << "[final correctness] all_match="

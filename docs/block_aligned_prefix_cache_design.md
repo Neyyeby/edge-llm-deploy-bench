@@ -1,68 +1,75 @@
-# Block-Aligned Prefix Cache Design
+# Fast Resident Block Cache Design
 
-## Scope
+## Scope and production choice
 
-Stage 5.7 introduces two deterministic, model-independent building blocks:
+Stage 5.7-C0 keeps the integrated fast data plane: unified KV, one main `llama_context`, multiple resident sequence entries, chained block lookup, token secondary verification, and block-range `seq_copy`. It does not add a radix tree, physical KV pool, PagedAttention, or externalized sequence-state cache.
 
-- a logical block prefix index over token IDs; and
-- a canonical prefill plan that partitions a prefix into cacheable full blocks and an optional non-cacheable remainder.
+This is the production direction because it preserves resident reuse and avoids state serialization on every request. The separate Externalized State Prototype proved that strict reconstruction is feasible, but its copy and storage costs make it a diagnostic result rather than the active data plane. Production therefore optimizes reuse while measuring layout-dependent numerical behavior openly.
 
-They are compiled into the benchmark binary for future integration, but are not connected to the current Exact/Partial cache execution path. This stage therefore changes no runtime cache behavior.
+## Logical blocks and cache identity
 
-## Why the fixed 80-token node is not extended
+A block is a logical, contiguous token range, not a physical page. For prefix length `N` and block size `B`, only `floor(N/B)` complete blocks participate in lookup; the remainder is evaluated but not reusable. Each deterministic FNV-1a hash includes the namespace, block size, parent hash, token IDs, and token count. Hash equality is always followed by token comparison, so collisions cannot silently become matches.
 
-The earlier 80-token shared-prefix probe established that `llama.cpp` sequence-state reuse is possible, but its node boundary is workload-specific. Extending that fixed node would bake a prompt length into cache identity and make reuse depend on the probe layout. The block-aligned design instead uses a configurable block size and derives all reusable boundaries from token positions.
+The canonical prefill plan covers `[0,N)` exactly once: complete blocks in order followed by at most one remainder. Block hash semantics, longest-prefix semantics, LRU/admission/eviction, and copied range are unchanged by C0.
 
-## `llama.cpp` API boundary
+## Resident layout dependence
 
-The new components operate only on token IDs, integer ranges, namespaces, and hashes. They do not call `llama_decode`, manipulate `llama_batch`, or invoke sequence-copy/remove APIs. Actual KV ownership and sequence operations remain behind the existing runtime/cache boundary. This separation lets block lookup and prefill planning be tested without a model, CUDA, or a live `llama_context`.
+Resident sequences share a unified KV allocator. Creating, copying, decoding, and removing a temporary sequence can produce a different physical execution layout from a clean context even when logical tokens and positions match. The fast cache therefore does not promise bitwise-identical logits across resident layouts, nor does it promise an identical generated sequence for every prompt. It does promise deterministic structure, explicit measurements, and same-layout repeatability across runs.
 
-## Logical blocks and sequence-backed KV
+## Validation policies
 
-A logical block describes a contiguous full-block token range and its chained identity. In a future integration, a cache entry may associate that logical identity with KV state held by a `llama.cpp` sequence. The index does not own, allocate, move, or free physical KV memory.
+Block mode accepts `--block-validation compatibility|strict` and defaults to `compatibility`. Legacy mode retains its historical `all_match` behavior and ignores this policy for acceptance.
 
-This is intentionally not a vLLM-style physical block pool. There is no page allocator, block table, KV compaction layer, or independent physical-block lifecycle in this design. “Block” refers to the granularity of logical prefix identity and reuse.
+- `compatibility` treats structural correctness and cross-run same-layout repeatability as hard gates. Token and logit differences remain visible metrics and do not by themselves fail a request.
+- `strict` retains the Phase 2 diagnostic contract: Clean Canonical versus Cached must have an exact generated sequence and zero first-token logit difference. The known B=16 `[在]`/`[1]` case is intentionally preserved.
 
-## Hash-chain definition
+`compatibility_run_pass = structural_all_pass && same_layout_repeatability_all_pass`. Functional token equality is deliberately not part of this Boolean.
 
-For block `i`, the deterministic 64-bit FNV-1a input is serialized in this order:
+## Three-layer correctness contract
 
-1. cache namespace length and bytes;
-2. configured block size;
-3. parent hash (`ROOT` for block zero, otherwise block `i - 1`'s hash);
-4. the block's token IDs; and
-5. the block token count.
+Structural correctness is the hard runtime contract. It covers validated block/token matches, block alignment and bounds, legal Full/Partial/Miss classification, canonical segment continuity, positions and sequence IDs, source protection, complete promotion/rollback metadata, cache entry/token budgets, worker cleanup, nonempty finite logits, legal generated token IDs, and propagated runtime errors. The per-request outputs are `structural_match`, `structural_error_code`, and `structural_error_message`.
 
-Fixed-width integers use an explicit little-endian byte order, so results do not depend on host object layout. Including the parent makes each block hash identify the full block-aligned prefix ending at that block, rather than an isolated token span. The namespace is the caller's compatibility boundary for model/tokenizer/configuration identity; this stage does not persist or infer a model fingerprint.
+Functional compatibility records first-token equality, sequence equality, length equality, common-prefix length and ratio, and all generated token IDs for every pair of execution paths. It is a measured distribution, not an assumed 100% acceptance threshold.
 
-## Full blocks and remainder
+Numerical compatibility records maximum and mean absolute first-token logit differences, maximum-difference token ID, top-1/top-2 IDs and logits, their margin, and top-5 overlap. Differences are never clamped or hidden. Summaries include percentiles, flips, mismatch IDs, and margin buckets `<0.1`, `[0.1,0.5)`, and `>=0.5`.
 
-For prefix length `N` and block size `B`:
+## Clean, resident-aware direct, and cached paths
 
-- `floor(N / B)` full blocks are indexed and cacheable;
-- `N % B` tokens form the remainder; and
-- the remainder is recorded but never hashed or treated as a reusable block.
+Each block request runs in this order:
 
-Consequently, two prefixes can match only through their longest common sequence of complete blocks. A token difference inside a remainder does not reduce an already established full-block match, and a prefix shorter than one block yields zero matched tokens.
+1. Clean Canonical Reference creates a separate context from the already loaded model. It uses the same context parameters, canonical block plan, query, and greedy decode, with no resident cache entries.
+2. Resident-aware Direct Reference uses the main unified context and the existing worker sequence. It computes the full target directly from position zero before cached mutation and performs no prefix copy. The temporary sequence is removed afterward; manager entry count and token occupancy are checked before and after. This isolates resident-context influence but is not claimed to have a bitwise-identical cell layout.
+3. Cached Path performs the existing block lookup, range copy, suffix canonical prefill, promotion or rollback, query, and decode.
 
-## Canonical prefill plan
+The clean context adds reference-evaluation memory but does not increase main-context `n_seq_max`. The resident path reuses the existing worker sequence, so the capacity planner and Legacy formulas are unchanged.
 
-The canonical plan covers `[0, N)` exactly once and in order. It emits one cacheable segment of exactly `B` tokens per full block, followed by at most one non-cacheable remainder segment. Empty segments, gaps, overlaps, reordered indices, incorrect flags, and inconsistent metadata are rejected by validation.
+## CSV and repeatability
 
-The plan is a description only: it does not execute decode calls. Future uncached and cached paths must consume the same segment boundaries so correctness comparisons do not accidentally compare different prefill schedules.
+All Phase 2 CSV columns retain their order. C0 appends policy and structural fields, three-path first tokens and generated token ID lists, pairwise functional metrics, full pairwise numerical metrics, top profiles, margins, and overlap counts/ratios. The old `strict_*` fields map to Clean Canonical versus Cached; the old `monolithic_*` fields remain as the historical split-sequence versus Clean Canonical observation.
 
-## Collision defense
+The evaluation script runs identical configurations repeatedly and compares cache classifications, sequence IDs, eviction identity/order, all three generated token lists, printed logit metrics, flips, and structural results. The standalone summarizer is the authority for `same_layout_repeatability_all_pass`; a single benchmark process can report only its local structural result.
 
-Hash equality is necessary but not sufficient for a match. Longest-prefix lookup also compares the token IDs for every candidate block. This secondary verification prevents a hash collision or corrupted descriptor from creating a false reusable prefix.
+## Backend reporting and limits
 
-## Current non-integration status
+Requested GPU layers are not evidence of CUDA execution. The evaluation summary parses runtime logs for CUDA initialization, devices, actual offloaded layers, and CPU fallback, and reports `backend_requested`, `backend_actual`, `gpu_layers_requested`, `gpu_layers_offloaded`, `cuda_initialized`, and `cpu_fallback`.
 
-No real KV entry is created from a `BlockDescriptor` in Stage 5.7, and no request uses `CanonicalPrefillPlan` during inference. The existing Exact/Partial manager, runner, and benchmark entrypoint remain the production behavior. The deterministic test target validates only the pure logical layer.
+CUDA validation remains pending unless those runtime facts show genuine offload. CPU compatibility results are valid but must not be presented as CUDA results. Fast mode is suitable where resident-cache latency matters and a measured functional-compatibility contract is acceptable; strict bitwise invariance, cross-layout identity, and external state persistence are outside its guarantees.
 
-## Next integration order
+## Phase 3 CPU functional results
 
-1. Add block-aligned lookup and entry metadata to the cache manager.
-2. Make the runner execute uncached prefill from the canonical plan.
-3. Add sequence-backed reuse for matched cached blocks.
-4. Compare cached and uncached execution using the same canonical plan and verify generated tokens.
-5. Sweep block sizes (including 16, 32, 64, and 128) and measure reuse, latency, memory, and eviction trade-offs.
+The Phase 3 compatibility contract is implemented and the CPU functional matrix completed. These are functional observations with four-token greedy decode, not a performance sweep:
+
+| workload | B | requests | Full/Partial/Miss | evictions | structural | Clean/Cached first | Clean/Cached sequence | average three-pair common prefix | maximum observed logit diff | mismatch requests | repeatability |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|
+| Full | 16 | 28 | 11/7/10 | 15 | 1.0 | 0.928571 | 0.928571 | 0.934524 | 1.20471 | 3;22 | three runs identical |
+| Full | 32 | 28 | 11/7/10 | 15 | 1.0 | 0.964286 | 0.964286 | 0.964286 | 0.991893 | 22 | three runs identical |
+| Mini | 64 | 8 | 1/2/5 | 5 | 1.0 | 0.750000 | 0.750000 | 0.833333 | 0.728208 | 2;3 | single-run validation |
+| Mini | 128 | 8 | 1/0/7 | 5 | 1.0 | 0.750000 | 0.750000 | 0.833333 | 0.766178 | 2;3 | single-run validation |
+
+For B=16 and B=32, request order, cache decisions, sequence IDs, eviction order, three-path token IDs, printed logit metrics, structural results, and mismatch IDs were identical across three runs. B=64 and B=128 are explicitly single-run mini validations.
+
+The original `query_tool_plan` remains adversarial. At B=16, Clean and Resident started with token 16 (`1`) while Cached started with token 18493 (`在`); the Clean margin was 0.201796 and the Clean/Cached maximum logit difference was 0.514692. The no-numbering, JSON-only, and Chinese-first variants had identical three-path sequences despite visible numerical differences. At B=32, all four sensitive prompts matched. This does not justify removing the original case or claiming universal stability.
+
+For exact Full hits, `matched_prefix_tokens` can describe the complete resident entry, including its identical tail. `block_aligned_matched_tokens` is the block-index metric and remains a multiple of B. Every Partial hit was block-aligned; B=128 produced no Partial hits, and prefixes shorter than 128 produced stable misses. A remainder did not create a Partial block match.
+
+The evaluation target requested CUDA with 99 GPU layers, but runtime logs report `ggml_cuda_init: failed to initialize CUDA`; zero layers were offloaded and the actual backend was CPU. Phase 3 therefore cannot select a final block size, report Jetson GPU performance, or claim TTFT improvement. CUDA backend repair and a native GPU sweep belong to the next stage.

@@ -1,0 +1,1 @@
+输出一个含 action、device、detail 三字段的紧凑 JSON 对象。

@@ -1,0 +1,1 @@
+DELTA CPLUSPLUS DOMAIN. Produce portable C++17 snippets. Avoid undefined behavior, raw owning pointers, external dependencies, and explanatory Markdown when code-only output is requested. Prefer standard containers and explicit return values.

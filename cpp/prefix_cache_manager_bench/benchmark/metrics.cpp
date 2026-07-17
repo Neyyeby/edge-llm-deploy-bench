@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 std::string prefix_type_to_string(PrefixType type) {
@@ -43,6 +44,15 @@ size_t common_prefix_len(const std::vector<llama_token>& a,
     return i;
 }
 
+std::string token_ids_to_string(const std::vector<llama_token>& tokens) {
+    std::ostringstream out;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        if (i != 0) out << ';';
+        out << tokens[i];
+    }
+    return out.str();
+}
+
 void print_workload_summary(
     const Config& cfg,
     double model_load_ms,
@@ -57,6 +67,7 @@ void print_workload_summary(
         << "model_path          = " << cfg.model_path << "\n"
         << "prefix_cache_mode   = " << prefix_cache_mode_name(cfg.prefix_cache_mode) << "\n"
         << "block_size          = " << cfg.block_size << "\n"
+        << "block_validation    = " << block_validation_policy_name(cfg.block_validation_policy) << "\n"
         << "model_load_ms       = " << model_load_ms << "\n"
         << "workload_mode       = " << cfg.workload_mode << "\n"
         << "prefixes            = " << prefixes.size() << "\n"
@@ -446,6 +457,22 @@ void append_csv_request(
             << "strict_mean_abs_logit_diff,strict_max_diff_token_id,"
             << "monolithic_compatibility_match,monolithic_max_abs_logit_diff,"
             << "monolithic_mean_abs_logit_diff,monolithic_max_diff_token_id"
+            << ",block_validation_policy,structural_match,structural_error_code,structural_error_message"
+            << ",clean_first_token,resident_first_token,cached_first_token"
+            << ",clean_vs_resident_first_token_match,resident_vs_cached_first_token_match,clean_vs_cached_first_token_match"
+            << ",clean_vs_resident_sequence_match,resident_vs_cached_sequence_match,clean_vs_cached_sequence_match"
+            << ",clean_vs_resident_length_equal,resident_vs_cached_length_equal,clean_vs_cached_length_equal"
+            << ",clean_vs_resident_common_prefix_tokens,resident_vs_cached_common_prefix_tokens,clean_vs_cached_common_prefix_tokens"
+            << ",clean_vs_resident_common_prefix_ratio,resident_vs_cached_common_prefix_ratio,clean_vs_cached_common_prefix_ratio"
+            << ",clean_vs_resident_max_abs_logit_diff,resident_vs_cached_max_abs_logit_diff,clean_vs_cached_max_abs_logit_diff"
+            << ",clean_vs_resident_mean_abs_logit_diff,resident_vs_cached_mean_abs_logit_diff,clean_vs_cached_mean_abs_logit_diff"
+            << ",clean_vs_resident_max_diff_token_id,resident_vs_cached_max_diff_token_id,clean_vs_cached_max_diff_token_id"
+            << ",clean_top1_token,clean_top2_token,resident_top1_token,resident_top2_token,cached_top1_token,cached_top2_token"
+            << ",clean_top1_logit,clean_top2_logit,resident_top1_logit,resident_top2_logit,cached_top1_logit,cached_top2_logit"
+            << ",top1_top2_margin_clean,top1_top2_margin_resident,top1_top2_margin_cached"
+            << ",clean_resident_top5_overlap,resident_cached_top5_overlap,clean_cached_top5_overlap"
+            << ",clean_resident_top5_overlap_ratio,resident_cached_top5_overlap_ratio,clean_cached_top5_overlap_ratio"
+            << ",clean_generated_token_ids,resident_generated_token_ids,cached_generated_token_ids"
             << "\n";
     }
 
@@ -556,7 +583,28 @@ void append_csv_request(
         << (cached.monolithic_compatibility_match ? 1 : 0) << ","
         << cached.monolithic_max_abs_logit_diff << ","
         << cached.monolithic_mean_abs_logit_diff << ","
-        << cached.monolithic_max_diff_token_id
+        << cached.monolithic_max_diff_token_id << ","
+        << block_validation_policy_name(cfg.block_validation_policy) << ","
+        << (cached.structural_match ? 1 : 0) << ","
+        << csv_escape(cached.structural_error_code) << ","
+        << csv_escape(cached.structural_error_message) << ","
+        << cached.clean_first_token << "," << cached.resident_first_token << "," << cached.cached_first_token << ","
+        << cached.clean_vs_resident_first_token_match << "," << cached.resident_vs_cached_first_token_match << "," << cached.clean_vs_cached_first_token_match << ","
+        << cached.clean_vs_resident_sequence_match << "," << cached.resident_vs_cached_sequence_match << "," << cached.clean_vs_cached_sequence_match << ","
+        << cached.clean_vs_resident_length_equal << "," << cached.resident_vs_cached_length_equal << "," << cached.clean_vs_cached_length_equal << ","
+        << cached.clean_vs_resident_common_prefix_tokens << "," << cached.resident_vs_cached_common_prefix_tokens << "," << cached.clean_vs_cached_common_prefix_tokens << ","
+        << cached.clean_vs_resident_common_prefix_ratio << "," << cached.resident_vs_cached_common_prefix_ratio << "," << cached.clean_vs_cached_common_prefix_ratio << ","
+        << cached.clean_vs_resident_max_abs_logit_diff << "," << cached.resident_vs_cached_max_abs_logit_diff << "," << cached.clean_vs_cached_max_abs_logit_diff << ","
+        << cached.clean_vs_resident_mean_abs_logit_diff << "," << cached.resident_vs_cached_mean_abs_logit_diff << "," << cached.clean_vs_cached_mean_abs_logit_diff << ","
+        << cached.clean_vs_resident_max_diff_token_id << "," << cached.resident_vs_cached_max_diff_token_id << "," << cached.clean_vs_cached_max_diff_token_id << ","
+        << cached.clean_top1_token << "," << cached.clean_top2_token << "," << cached.resident_top1_token << "," << cached.resident_top2_token << "," << cached.cached_top1_token << "," << cached.cached_top2_token << ","
+        << cached.clean_top1_logit << "," << cached.clean_top2_logit << "," << cached.resident_top1_logit << "," << cached.resident_top2_logit << "," << cached.cached_top1_logit << "," << cached.cached_top2_logit << ","
+        << cached.top1_top2_margin_clean << "," << cached.top1_top2_margin_resident << "," << cached.top1_top2_margin_cached << ","
+        << cached.clean_resident_top5_overlap << "," << cached.resident_cached_top5_overlap << "," << cached.clean_cached_top5_overlap << ","
+        << safe_div(cached.clean_resident_top5_overlap, 5.0) << "," << safe_div(cached.resident_cached_top5_overlap, 5.0) << "," << safe_div(cached.clean_cached_top5_overlap, 5.0) << ","
+        << csv_escape(token_ids_to_string(cached.clean_generated_tokens)) << ","
+        << csv_escape(token_ids_to_string(cached.resident_generated_tokens)) << ","
+        << csv_escape(token_ids_to_string(cached.decode.generated_tokens))
         << "\n";
 }
 

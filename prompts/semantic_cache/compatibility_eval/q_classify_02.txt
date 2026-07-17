@@ -1,0 +1,1 @@
+温度 78 属于 stable、warning 还是 failure？只输出标签。

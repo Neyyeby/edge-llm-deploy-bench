@@ -1,0 +1,9 @@
+# prefix_id	query_id
+system_general	q_fact_01
+tool_device_ops	query_tool_plan
+tool_device_ops	query_tool_plan_no_list
+rag_llama_kv	q_summary_01
+isolated_alpha	q_fact_03
+isolated_beta	q_classify_01
+isolated_gamma	q_json_01
+isolated_delta	q_code_01
