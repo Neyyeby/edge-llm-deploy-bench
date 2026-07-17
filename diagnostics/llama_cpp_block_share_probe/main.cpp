@@ -9,6 +9,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -199,6 +200,110 @@ Result run(int id, llama_model* model, const llama_vocab* vocab, const Config& c
     positions(ctx.get(),r); finish(ctx.get(),vocab,target,query,id==8?2:r.target,c,r); return r;
 }
 
+Result run_extra(int id, llama_model* model, const llama_vocab* vocab, const Config& c,
+                 const std::vector<llama_token>& source,
+                 const std::vector<llama_token>& target,
+                 const std::vector<llama_token>& unrelated,
+                 const std::vector<llama_token>& query) {
+    static const char* names[] = {
+        "R9_prefix_node_resident_direct",
+        "R10_unrelated_full_resident_direct",
+        "R11_multiple_prefix_nodes_resident",
+        "R12_destructive_promotion",
+        "R13_destructive_promotion_with_other_full_entry",
+        "R14_repeated_destructive_promotions",
+        "R14_direct_rag_reference"
+    };
+    const int index = id - 9;
+    Result r; r.name = names[index]; r.unified = true; r.n_seq = 3;
+    auto ctx = context(model, c, true, 3);
+    std::cout << "\n[PATH " << r.name << "]\nkv_unified=1 n_seq_max=3\n";
+    const std::vector<llama_token>* final_prefix = &target;
+    llama_seq_id query_seq = 1;
+    if (id == 9) {
+        r.source=0; r.target=1;
+        canonical(ctx.get(),source,0,kShared,0,r.name+"_source_node");
+        canonical(ctx.get(),target,0,target.size(),1,r.name+"_target");
+    } else if (id == 10) {
+        r.source=0; r.target=1;
+        canonical(ctx.get(),unrelated,0,unrelated.size(),0,r.name+"_unrelated");
+        canonical(ctx.get(),target,0,target.size(),1,r.name+"_target");
+    } else if (id == 11) {
+        r.source=0; r.target=2;
+        canonical(ctx.get(),source,0,kShared,0,r.name+"_source_node");
+        canonical(ctx.get(),unrelated,0,kShared,1,r.name+"_unrelated_node");
+        canonical(ctx.get(),target,0,target.size(),2,r.name+"_target");
+        query_seq=2;
+    } else if (id == 12) {
+        r.source=0; r.target=1;
+        canonical(ctx.get(),source,0,source.size(),0,r.name+"_source_full");
+        copy(ctx.get(),0,1,0,kShared,r.name);
+        r.remove_ok=llama_memory_seq_rm(llama_get_memory(ctx.get()),0,kShared,-1);
+        r.supported=r.remove_ok;
+        std::cout<<"seq_remove source suffix ok="<<r.remove_ok<<" metadata_downgrade=full_to_prefix_node\n";
+        std::cout<<"source_node_after_downgrade min="<<llama_memory_seq_pos_min(llama_get_memory(ctx.get()),0)
+                 <<" max="<<llama_memory_seq_pos_max(llama_get_memory(ctx.get()),0)<<"\n";
+        canonical(ctx.get(),target,kShared,target.size(),1,r.name+"_target_suffix");
+    } else if (id == 13) {
+        r.source=1; r.target=2;
+        canonical(ctx.get(),unrelated,0,unrelated.size(),0,r.name+"_unrelated_full");
+        canonical(ctx.get(),source,0,source.size(),1,r.name+"_source_full");
+        copy(ctx.get(),1,2,0,kShared,r.name);
+        r.remove_ok=llama_memory_seq_rm(llama_get_memory(ctx.get()),1,kShared,-1);
+        r.supported=r.remove_ok;
+        std::cout<<"seq_remove current source suffix ok="<<r.remove_ok
+                 <<" unrelated_full_resident=1\n";
+        canonical(ctx.get(),target,kShared,target.size(),2,r.name+"_target_suffix");
+        query_seq=2;
+    } else if (id == 14) {
+        r.source=1; r.target=2; final_prefix=&unrelated; query_seq=2;
+        canonical(ctx.get(),source,0,source.size(),0,r.name+"_system_full");
+        copy(ctx.get(),0,1,0,kShared,r.name+"_system_to_tool");
+        bool first_rm=llama_memory_seq_rm(llama_get_memory(ctx.get()),0,kShared,-1);
+        canonical(ctx.get(),target,kShared,target.size(),1,r.name+"_tool_suffix");
+        copy(ctx.get(),1,2,0,kShared,r.name+"_tool_to_rag");
+        bool second_rm=llama_memory_seq_rm(llama_get_memory(ctx.get()),1,kShared,-1);
+        r.remove_ok=first_rm&&second_rm; r.supported=r.remove_ok;
+        std::cout<<"repeated_remove first="<<first_rm<<" second="<<second_rm
+                 <<" system_node_max="<<llama_memory_seq_pos_max(llama_get_memory(ctx.get()),0)
+                 <<" tool_node_max="<<llama_memory_seq_pos_max(llama_get_memory(ctx.get()),1)<<"\n";
+        canonical(ctx.get(),unrelated,kShared,unrelated.size(),2,r.name+"_rag_suffix");
+    } else if (id == 15) {
+        r.target=1; final_prefix=&unrelated;
+        canonical(ctx.get(),unrelated,0,unrelated.size(),1,r.name);
+    }
+    positions(ctx.get(),r);
+    finish(ctx.get(),vocab,*final_prefix,query,query_seq,c,r);
+    return r;
+}
+
+Result run_state_restore(llama_model* model, const llama_vocab* vocab, const Config& c,
+                         const std::vector<llama_token>& source,
+                         const std::vector<llama_token>& target,
+                         const std::vector<llama_token>& query) {
+    Result r; r.name="S0_externalized_prefix_state"; r.unified=true; r.n_seq=3; r.target=1;
+    std::vector<uint8_t> state;
+    {
+        auto a=context(model,c,true,3);
+        canonical(a.get(),source,0,kShared,0,r.name+"_export_node");
+        const size_t size=llama_state_seq_get_size(a.get(),0);
+        state.resize(size);
+        const size_t written=llama_state_seq_get_data(a.get(),state.data(),state.size(),0);
+        std::cout<<"state_export size="<<size<<" written="<<written
+                 <<" source_pos_max="<<llama_memory_seq_pos_max(llama_get_memory(a.get()),0)<<"\n";
+        if(size==0||written!=size)throw std::runtime_error("sequence state export failed");
+    }
+    auto b=context(model,c,true,3);
+    const size_t restored=llama_state_seq_set_data(b.get(),state.data(),state.size(),1);
+    std::cout<<"\n[PATH "<<r.name<<"]\nkv_unified=1 n_seq_max=3 state_import_bytes="<<restored
+             <<" imported_pos_min="<<llama_memory_seq_pos_min(llama_get_memory(b.get()),1)
+             <<" imported_pos_max="<<llama_memory_seq_pos_max(llama_get_memory(b.get()),1)<<"\n";
+    if(restored==0||llama_memory_seq_pos_max(llama_get_memory(b.get()),1)!=kShared-1)
+        throw std::runtime_error("sequence state import failed");
+    canonical(b.get(),target,kShared,target.size(),1,r.name+"_target_suffix");
+    positions(b.get(),r); finish(b.get(),vocab,target,query,1,c,r); return r;
+}
+
 struct Diff { bool tokens=false, first=false; double max=0,mean=0; int maxid=-1; };
 Diff compare(const Result& a,const Result& b) {
     Diff d; d.tokens=a.generated==b.generated; d.first=!a.generated.empty()&&!b.generated.empty()&&a.generated[0]==b.generated[0];
@@ -220,10 +325,12 @@ int main(int argc,char** argv){try{
     if (!model) throw std::runtime_error("model load failed");
     const llama_vocab* vocab = llama_model_get_vocab(model.get());
     auto s=tokenize(vocab,read(c.source)),t=tokenize(vocab,read(c.target)),q=tokenize(vocab,read(c.query));
+    auto u=tokenize(vocab,read("prompts/semantic_cache/prefixes/rag_llama_kv.txt"));
     int lcp=0;while(lcp<(int)std::min(s.size(),t.size())&&s[lcp]==t[lcp])++lcp;
+    int tool_rag_lcp=0;while(tool_rag_lcp<(int)std::min(t.size(),u.size())&&t[tool_rag_lcp]==u[tool_rag_lcp])++tool_rag_lcp;
     std::cout<<"source_tokens="<<s.size()<<" target_tokens="<<t.size()<<" query_tokens="<<q.size()<<" lcp="<<lcp
-             <<" block_size="<<kBlock<<" shared_tokens="<<kShared<<" ngl="<<c.ngl<<"\n";
-    if(lcp<kShared||kShared%kBlock)throw std::runtime_error("fixed input invariant failed");
+             <<" tool_rag_lcp="<<tool_rag_lcp<<" block_size="<<kBlock<<" shared_tokens="<<kShared<<" ngl="<<c.ngl<<"\n";
+    if(lcp<kShared||tool_rag_lcp<kShared||kShared%kBlock)throw std::runtime_error("fixed input invariant failed");
     std::vector<Result> r;for(int i=0;i<9;++i)r.push_back(run(i,model.get(),vocab,c,s,t,q));
     const int pairs[][2]={{0,1},{1,2},{1,3},{2,4},{3,4},{1,4},{1,5},{4,5},{1,6},{4,6},{3,7},{4,7},{4,8}};
     bool any_difference = false;
@@ -241,6 +348,19 @@ int main(int argc,char** argv){try{
     if(r[6].supported&&eq(6,1)&&!eq(4,1))std::cout<<"diagnosis=source_suffix_residency_is_the_trigger\n";
     if(eq(3,1)&&eq(7,1)&&!eq(4,1))std::cout<<"diagnosis=seq_copy_timing_relative_to_source_suffix_append_matters\n";
     if(eq(4,8))std::cout<<"diagnosis=promotion_worker_share_is_not_root_cause\n";
+    std::vector<Result> x;
+    for(int i=9;i<=15;++i)x.push_back(run_extra(i,model.get(),vocab,c,s,t,u,q));
+    Result s0=run_state_restore(model.get(),vocab,c,s,t,q);
+    std::cout<<"\n[B1 SUMMARY]\n";
+    report(r[1],x[0]); report(r[1],x[1]); report(r[1],x[2]);
+    report(r[1],x[3]); report(r[1],x[4]); report(x[3],x[4]);
+    report(x[6],x[5]); report(r[1],s0);
+    std::cout<<"S1_range_restore_supported=0 reason=sequence_state_API_has_no_position_range\n";
+    for(const auto& comparison : std::vector<std::pair<const Result*, const Result*>>{
+            {&r[1],&x[0]}, {&r[1],&x[1]}, {&r[1],&x[2]}, {&r[1],&x[3]},
+            {&r[1],&x[4]}, {&x[3],&x[4]}, {&x[6],&x[5]}, {&r[1],&s0}}) {
+        any_difference = any_difference || !equal(compare(*comparison.first, *comparison.second));
+    }
     model.reset();
     llama_backend_free();
     return any_difference ? 2 : 0;
