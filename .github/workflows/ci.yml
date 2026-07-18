@@ -1,0 +1,47 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  repository-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell and Python checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          find scripts -type f -name '*.sh' -print0 | xargs -0 -n1 bash -n
+          python3 -m compileall -q scripts
+          python3 -B scripts/test_stage_5_9_cache_stress.py
+      - name: Public repository hygiene
+        shell: bash
+        run: |
+          set -euo pipefail
+          ! rg -n 'TODO_|TBD|PLACEHOLDER|待回填' README.md docs reports
+          ! git grep -n -I '/home/seeed/' -- ':!archive/**' ':!docs/archive/**' ':!diagnostics/**/outputs/**'
+          test -z "$(git ls-files '*.gguf' '*.safetensors' '*.onnx')"
+          test -z "$(find . -type f -size +10M -not -path './.git/*' -not -path './archive/*' -print -quit)"
+
+  component-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Bootstrap fixed llama.cpp revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          revision="$(head -n 1 LLAMA_CPP_REVISION)"
+          git clone https://github.com/ggerganov/llama.cpp.git third_party/llama.cpp
+          git -C third_party/llama.cpp checkout --detach "$revision"
+          cmake -S third_party/llama.cpp -B third_party/llama.cpp/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build third_party/llama.cpp/build -j2
+      - name: Build and run model-free component test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S cpp -B build_ci -DCMAKE_BUILD_TYPE=Release -DLLAMA_CPP_ROOT="$PWD/third_party/llama.cpp"
+          cmake --build build_ci --target block_prefix_components_test -j2
+          ctest --test-dir build_ci --output-on-failure

@@ -5,10 +5,23 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(PROJECT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
-set(LLAMA_CPP_ROOT "${PROJECT_ROOT}/third_party/llama.cpp")
+set(LLAMA_CPP_ROOT "${PROJECT_ROOT}/third_party/llama.cpp" CACHE PATH
+    "Path to a llama.cpp checkout built for this platform")
 set(LLAMA_CPP_INCLUDE_DIR "${LLAMA_CPP_ROOT}/include")
 set(LLAMA_CPP_GGML_INCLUDE_DIR "${LLAMA_CPP_ROOT}/ggml/include")
 set(LLAMA_CPP_BIN_DIR "${LLAMA_CPP_ROOT}/build/bin")
+
+if(NOT EXISTS "${LLAMA_CPP_INCLUDE_DIR}/llama.h")
+    message(FATAL_ERROR "llama.cpp headers were not found at ${LLAMA_CPP_ROOT}. Run scripts/bootstrap_llama_cpp.sh or set -DLLAMA_CPP_ROOT=/path/to/llama.cpp.")
+endif()
+if(NOT EXISTS "${LLAMA_CPP_GGML_INCLUDE_DIR}")
+    message(FATAL_ERROR "llama.cpp ggml headers were not found at ${LLAMA_CPP_GGML_INCLUDE_DIR}.")
+endif()
+if(NOT EXISTS "${LLAMA_CPP_BIN_DIR}")
+    message(FATAL_ERROR "llama.cpp build/bin was not found at ${LLAMA_CPP_BIN_DIR}. Build llama.cpp first with scripts/bootstrap_llama_cpp.sh.")
+endif()
+
+enable_testing()
 
 # ------------------------------------------------------------
 # Common helper for llama.cpp linked executables
@@ -118,3 +131,5 @@ target_include_directories(block_prefix_components_test PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/cache
     ${CMAKE_CURRENT_SOURCE_DIR}/prefix_cache_manager_bench/benchmark
 )
+
+add_test(NAME block_prefix_components_test COMMAND block_prefix_components_test)

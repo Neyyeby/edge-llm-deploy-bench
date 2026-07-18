@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="220" viewBox="0 0 700 220" role="img" aria-label="Long-prefix deployment speedup by model">
+<style>text{font:14px sans-serif;fill:#202124}.s{font:12px sans-serif;fill:#5f6368}.b{fill:#34a853}</style>
+<text x="25" y="28">Jetson Orin Nano · Qwen2.5 Q4_K_M · 长前缀 Deployment Speedup</text><text class="s" x="25" y="48">reports/model_prefix_comparison.csv；512 / 1024 / 2048 Token 范围</text>
+<text class="s" x="25" y="88">0.5B</text><rect class="b" x="90" y="74" width="238" height="20"/><text class="s" x="340" y="89">1.17–1.20x</text>
+<text class="s" x="25" y="128">1.5B</text><rect class="b" x="90" y="114" width="270" height="20"/><text class="s" x="372" y="129">1.32–1.35x</text>
+<text class="s" x="25" y="168">3B</text><rect class="b" x="90" y="154" width="286" height="20"/><text class="s" x="388" y="169">1.41–1.43x</text>
+<text class="s" x="25" y="205">仅记录已测配置；Miss、Entry Build 与 Eviction 会拉高尾延迟。</text>
+</svg>
