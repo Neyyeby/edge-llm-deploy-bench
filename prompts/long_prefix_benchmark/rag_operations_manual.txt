@@ -1,0 +1,3 @@
+RAG operations section {section_id}. Retrieved documents must retain stable identifiers and deterministic ordering. Normalize provenance, preserve exact source text, and distinguish shared policy context from request-specific evidence. A cache evaluation should not depend on network content that can change between repeats.
+
+Long-prefix tests combine operational manuals, diagnostic procedures, configuration references, and lifecycle explanations. Distinct topic families create meaningful misses and controlled partial reuse without repeating one meaningless sentence hundreds of times.

@@ -1,0 +1,3 @@
+KV cache lifecycle section {section_id}. A cache entry begins as a candidate, reserves a legal target sequence, builds verified state, and is promoted only after successful evaluation. Any failure must roll back metadata and clear the worker. A protected partial-hit source cannot be evicted while it supplies a copied range.
+
+Only complete logical blocks participate in lookup. The unmatched remainder is evaluated but is not an independent reusable block. Token occupancy, entry capacity, sequence ownership, promotion, rollback, and eviction order are structural invariants.

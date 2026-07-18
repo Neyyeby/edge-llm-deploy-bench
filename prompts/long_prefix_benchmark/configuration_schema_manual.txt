@@ -1,0 +1,3 @@
+Configuration schema section {section_id}. Required fields include model identifier, model size, quantization, path, context length, batch, micro-batch, thread count, block size, maximum entries, maximum cache tokens, and worker safety tokens. Manifest rows also record repeat order, timestamps, temperatures, CUDA evidence, and cleanup state.
+
+Validation rejects missing request rows, duplicate steps, non-finite values, illegal sequence identifiers, block-unaligned matched ranges, token-budget overflow, runtime errors, and collector leaks. Optional fields remain explicit rather than silently receiving fabricated defaults.

@@ -1,0 +1,1 @@
+Return a compact JSON object with keys "risk", "evidence", and "next_action" based only on the supplied context.

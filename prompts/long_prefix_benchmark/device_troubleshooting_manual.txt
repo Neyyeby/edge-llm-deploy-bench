@@ -1,0 +1,3 @@
+Device troubleshooting section {section_id}. Start with temperature, memory pressure, swap usage, CUDA initialization, and model-buffer placement. Inspect runtime logs before changing configuration. Preserve the failing command and its output so a capacity failure is not mistaken for an algorithmic failure.
+
+When a case exceeds a thermal threshold, mark that attempt invalid, cool the device, and rerun only the affected case. Do not discard slow but otherwise valid samples. Avoid changing clocks, fan policy, system services, or swap while collecting a controlled comparison.

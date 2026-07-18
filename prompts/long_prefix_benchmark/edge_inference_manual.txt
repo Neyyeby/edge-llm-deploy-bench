@@ -1,0 +1,3 @@
+Edge inference runbook section {section_id}. Verify the model artifact checksum, tokenizer metadata, context limit, quantization, and runtime revision before deployment. Record the requested and actual GPU layer counts. Treat a CPU fallback as a different execution class, not as an equivalent CUDA result.
+
+During request handling, keep prompt construction deterministic. Capture the prefix identity, query identity, batch shape, micro-batch shape, cache budget, and worker sequence. A benchmark record is useful only when another operator can reproduce the exact input and runtime configuration.

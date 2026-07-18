@@ -1,0 +1,1 @@
+Using only the supplied operational context, identify the most important validation gate and answer in one concise sentence.

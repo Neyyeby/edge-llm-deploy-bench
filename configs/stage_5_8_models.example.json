@@ -1,0 +1,39 @@
+{
+  "tokenizer": "/path/to/llama-tokenize",
+  "missing_models": [],
+  "models": [
+    {
+      "id": "qwen2.5-0.5b-q4_k_m",
+      "size": "0.5B",
+      "quantization": "Q4_K_M",
+      "path": "/path/to/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "ctx": 4096,
+      "batch": 1024,
+      "ubatch": 512,
+      "threads": 4,
+      "ngl": 99
+    },
+    {
+      "id": "qwen2.5-1.5b-q4_k_m",
+      "size": "1.5B",
+      "quantization": "Q4_K_M",
+      "path": "/path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "ctx": 4096,
+      "batch": 1024,
+      "ubatch": 512,
+      "threads": 4,
+      "ngl": 99
+    },
+    {
+      "id": "qwen2.5-3b-q4_k_m",
+      "size": "3B",
+      "quantization": "Q4_K_M",
+      "path": "/path/to/qwen2.5-3b-instruct-q4_k_m.gguf",
+      "ctx": 4096,
+      "batch": 512,
+      "ubatch": 256,
+      "threads": 4,
+      "ngl": 99
+    }
+  ]
+}

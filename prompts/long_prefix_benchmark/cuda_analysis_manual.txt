@@ -1,0 +1,3 @@
+CUDA analysis section {section_id}. Separate model loading, prefix prefill, query evaluation, token decode, sequence copy, and cache metadata work. GR3D activity proves GPU work occurred but does not by itself establish full model offload. Confirm model, KV, and compute buffers in the runtime log.
+
+Canonical and monolithic prefill can produce different kernel shapes because segment boundaries alter batch composition. Compare cached execution with both baselines: the canonical comparison isolates cache benefit, while the monolithic comparison represents deployment-level benefit.
