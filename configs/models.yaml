@@ -2,11 +2,11 @@
 #
 # 说明：
 # 1. 模型权重文件不提交到 Git。
-# 2. GGUF 模型统一放在 /home/seeed/models/llm/。
+# 2. 将 `model_root` 和各 `path` 改为本机 GGUF 所在位置；模型不提交到 Git。
 # 3. 本文件记录模型路径、量化格式、用途和当前状态。
 # 4. enabled=true 的模型会被 Quantization Pareto 脚本自动纳入测试。
 
-model_root: /home/seeed/models/llm
+model_root: /path/to/models
 
 models:
   - name: qwen2.5-0.5b-instruct-q4_k_m
@@ -16,7 +16,7 @@ models:
     format: gguf
     model_size: 0.5B
     quant: q4_k_m
-    path: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+    path: /path/to/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
     status: available
     enabled: true
     purpose: quantization_pareto_baseline
@@ -31,7 +31,7 @@ models:
     format: gguf
     model_size: 0.5B
     quant: q8_0
-    path: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q8_0.gguf
+    path: /path/to/models/qwen2.5-0.5b-instruct-q8_0.gguf
     status: available
     enabled: true
     purpose: quantization_comparison
@@ -46,7 +46,7 @@ models:
     format: gguf
     model_size: 1.5B
     quant: q4_k_m
-    path: /home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf
+    path: /path/to/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
     status: available
     enabled: true
     purpose: model_size_comparison
@@ -61,7 +61,7 @@ models:
     format: gguf
     model_size: 1.5B
     quant: q8_0
-    path: /home/seeed/models/llm/qwen2.5-1.5b-instruct-q8_0.gguf
+    path: /path/to/models/qwen2.5-1.5b-instruct-q8_0.gguf
     status: available
     enabled: true
     purpose: quantization_and_model_size_comparison

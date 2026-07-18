@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODEL="/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+MODEL="${MODEL:-}"
 NGL=99
 CTX=4096
 BATCH=1024

@@ -3,7 +3,7 @@ set -euo pipefail
 PROBE_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${PROBE_ROOT}/../.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-${PROBE_ROOT}/build}"
-MODEL_PATH="${MODEL_PATH:-/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf}"
+MODEL_PATH="${MODEL_PATH:?Set MODEL_PATH to a local GGUF file}"
 NGL="${NGL:-99}"
 LOG_FILE="${LOG_FILE:-${PROBE_ROOT}/outputs/block_share_ngl${NGL}.log}"
 mkdir -p "${BUILD_DIR}" "$(dirname "${LOG_FILE}")"

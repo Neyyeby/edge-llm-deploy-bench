@@ -21,7 +21,7 @@ cmake --build build_runtime --target prefix_cache_manager_bench -j2
 
 ```bash
 ./build_runtime/prefix_cache_manager_bench \
-  --model /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf \
+  --model /path/to/models/qwen2.5-0.5b-instruct-q4_k_m.gguf \
   --ctx 4096 --batch 1024 --ubatch 512 --ngl 99 --threads 4 \
   --max-cache-entries 2 --max-cache-tokens 2048 \
   --worker-safety-tokens 128 --n-predict 4 \
@@ -42,7 +42,7 @@ cmake --build build_runtime --target prefix_cache_manager_bench -j2
 
 ```bash
 ./build_runtime/prefix_cache_manager_bench \
-  --model /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf \
+  --model /path/to/models/qwen2.5-0.5b-instruct-q4_k_m.gguf \
   --ctx 4096 --batch 1024 --ubatch 512 --ngl 99 --threads 4 \
   --max-cache-entries 2 --max-cache-tokens 2048 \
   --worker-safety-tokens 128 --n-predict 4 \
@@ -78,7 +78,7 @@ case_name,repeat_id,step,workload_mode,workload_seed,n_ctx,n_batch,n_ubatch,max_
 为避免覆盖已跟踪诊断日志，使用脚本已有环境接口将日志定向到 `/tmp`，并复用仓库中现有诊断 build 做增量构建：
 
 ```bash
-BUILD_DIR=/home/seeed/workspaces/edge-llm-deploy-bench/diagnostics/llama_cpp_seq_share_probe/build \
+BUILD_DIR="${PROJECT_ROOT}/diagnostics/llama_cpp_seq_share_probe/build" \
 LOG_FILE=/tmp/llama_cpp_seq_share_probe_after.log \
 bash diagnostics/llama_cpp_seq_share_probe/run.sh
 bash diagnostics/llama_cpp_seq_share_probe/extract_summary.sh \

@@ -8,7 +8,7 @@ PROJECT_ROOT="$(
 
 cd "${PROJECT_ROOT}"
 
-MODEL_PATH="${MODEL_PATH:-/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf}"
+MODEL_PATH="${MODEL_PATH:?Set MODEL_PATH to a local GGUF file}"
 
 PREFIX_MANIFEST="${PREFIX_MANIFEST:-prompts/semantic_cache/prefix_manifest.tsv}"
 QUERY_MANIFEST="${QUERY_MANIFEST:-prompts/semantic_cache/query_manifest.tsv}"

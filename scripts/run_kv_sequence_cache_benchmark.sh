@@ -27,8 +27,8 @@ THREADS=4
 N_PREDICT=32
 REPEATS=3
 
-MODEL_05B="/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf"
-MODEL_15B="/home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+MODEL_05B="${MODEL_05B:?Set MODEL_05B to a local 0.5B GGUF file}"
+MODEL_15B="${MODEL_15B:?Set MODEL_15B to a local 1.5B GGUF file}"
 
 echo "============================================================"
 echo " KV Sequence Prefix Cache Benchmark"

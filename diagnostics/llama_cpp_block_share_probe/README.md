@@ -18,7 +18,7 @@ Run outside the restricted Codex environment where `/dev/nvmap` and the GPU are
 available:
 
 ```bash
-cd /home/seeed/workspaces/edge-llm-deploy-bench
+cd "${PROJECT_ROOT}"
 LOG_FILE=/tmp/stage57_b1_cuda.log NGL=99 \
   diagnostics/llama_cpp_block_share_probe/run.sh
 grep -E 'ggml_cuda_init|assigned to device CUDA|\[B1 SUMMARY\]|S1_' \

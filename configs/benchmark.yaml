@@ -20,21 +20,21 @@ tests:
 
 cases:
   - name: qwen05b_q4_gpu
-    model: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+    model: /path/to/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
     n_gpu_layers: 99
     purpose: first GPU baseline
 
   - name: qwen05b_q4_cpu
-    model: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf
+    model: /path/to/models/qwen2.5-0.5b-instruct-q4_k_m.gguf
     n_gpu_layers: 0
     purpose: CPU-only comparison
 
   - name: qwen05b_q8_gpu
-    model: /home/seeed/models/llm/qwen2.5-0.5b-instruct-q8_0.gguf
+    model: /path/to/models/qwen2.5-0.5b-instruct-q8_0.gguf
     n_gpu_layers: 99
     purpose: quantization comparison
 
   - name: qwen15b_q4_gpu
-    model: /home/seeed/models/llm/qwen2.5-1.5b-instruct-q4_k_m.gguf
+    model: /path/to/models/qwen2.5-1.5b-instruct-q4_k_m.gguf
     n_gpu_layers: 99
     purpose: larger model comparison

@@ -37,7 +37,7 @@ cd "$ROOT"
 [[ "$BLOCK_SIZE" -eq 64 ]] || { echo "Stage 5B is frozen to block size 64" >&2; exit 64; }
 [[ "$REPEATS" -ge 3 ]] || { echo "--repeats must be at least 3" >&2; exit 64; }
 mkdir -p "$OUTPUT_DIR"/{cases,logs,tegrastats,complete,summary,generated_workloads,inventory}
-MODEL_INVENTORY_ROOT="${STAGE5B_MODEL_INVENTORY_ROOT:-/home/seeed/models/llm}"
+MODEL_INVENTORY_ROOT="${STAGE5B_MODEL_INVENTORY_ROOT:?Set STAGE5B_MODEL_INVENTORY_ROOT to a local model directory}"
 {
     echo -e "path\tsize_bytes"
     find "$MODEL_INVENTORY_ROOT" -type f -name '*.gguf' -printf '%p\t%s\n' | sort

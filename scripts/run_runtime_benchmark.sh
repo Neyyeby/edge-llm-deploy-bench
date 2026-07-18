@@ -25,7 +25,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${PROJECT_ROOT}/build_runtime/edge_llm_runtime"
 
-MODEL_PATH="${MODEL_PATH:-/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf}"
+MODEL_PATH="${MODEL_PATH:?Set MODEL_PATH to a local GGUF file}"
 MODEL_NAME="${MODEL_NAME:-qwen05b_q4}"
 
 CTX="${CTX:-2048}"
@@ -84,7 +84,7 @@ fi
 
 if [[ ! -f "${MODEL_PATH}" ]]; then
   echo "[error] model not found: ${MODEL_PATH}"
-  echo "[hint] use: find /home/seeed/models -iname '*.gguf' | head"
+  echo "[hint] set MODEL_PATH to a local .gguf file"
   exit 1
 fi
 

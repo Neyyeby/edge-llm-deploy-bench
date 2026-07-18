@@ -15,7 +15,7 @@ PROJECT_ROOT="$(
 BUILD_DIR="${BUILD_DIR:-${PROBE_ROOT}/build}"
 BIN="${BIN:-${BUILD_DIR}/bin/llama_cpp_seq_share_probe}"
 
-MODEL_PATH="${MODEL_PATH:-/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf}"
+MODEL_PATH="${MODEL_PATH:?Set MODEL_PATH to a local GGUF file}"
 
 SOURCE_FILE="${SOURCE_FILE:-${PROJECT_ROOT}/prompts/semantic_cache/prefixes/system_general.txt}"
 TARGET_FILE="${TARGET_FILE:-${PROJECT_ROOT}/prompts/semantic_cache/prefixes/tool_device_ops.txt}"

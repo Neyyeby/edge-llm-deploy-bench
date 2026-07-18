@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-MODEL="/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+MODEL="${MODEL:-}"
 NGL=99
 CTX=4096
 BATCH=1024
@@ -30,6 +30,7 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 cd "$ROOT"
+[[ -f "$MODEL" ]] || { echo "--model or MODEL must name a local GGUF file" >&2; exit 66; }
 mkdir -p "$OUTPUT_DIR/logs" "$OUTPUT_DIR/tegrastats" "$OUTPUT_DIR/summary"
 CSV="$OUTPUT_DIR/block_cuda_requests.csv"
 : > "$CSV"

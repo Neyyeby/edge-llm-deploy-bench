@@ -4,7 +4,7 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${PROJECT_ROOT}"
 
-MODEL_PATH="${MODEL_PATH:-/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf}"
+MODEL_PATH="${MODEL_PATH:?Set MODEL_PATH to a local GGUF file}"
 PREFIX_FILE="${PREFIX_FILE:-prompts/cache/prefix_corpus_long.txt}"
 QUERY_FILE="${QUERY_FILE:-prompts/cache/query_1.txt}"
 

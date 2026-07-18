@@ -94,3 +94,10 @@ outputs/kv_sequence_cache/
 outputs/prefix_cache_manager/
 
 diagnostics/llama_cpp_seq_share_probe/outputs
+
+# Release-local build, benchmark, and dependency artifacts
+/build_runtime
+/build_runtime_cuda_verify
+/build_release_verify
+/outputs/
+/third_party/llama.cpp

@@ -8,7 +8,7 @@ OUT="${PROJECT_ROOT}/outputs/benchmark/runtime_smoke_qwen05b_q4.jsonl"
 LLAMA_LIB_DIR="${PROJECT_ROOT}/third_party/llama.cpp/build/bin"
 export LD_LIBRARY_PATH="${LLAMA_LIB_DIR}:${LD_LIBRARY_PATH:-}"
 
-MODEL_PATH="/home/seeed/models/llm/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+MODEL_PATH="${MODEL_PATH:?Set MODEL_PATH to a local GGUF file}"
 
 if [[ ! -x "${BIN}" ]]; then
   echo "[error] binary not found: ${BIN}"
@@ -18,7 +18,7 @@ fi
 
 if [[ ! -f "${MODEL_PATH}" ]]; then
   echo "[error] model not found: ${MODEL_PATH}"
-  echo "Use: find /home/seeed/models -iname '*.gguf' | head"
+  echo "Set MODEL_PATH to a local .gguf file"
   exit 1
 fi
 
