@@ -9,16 +9,25 @@
 
 模型和生成证据必须留在 Git 提交之外。
 
+v1.0 固定 llama.cpp Revision 记录于 [`LLAMA_CPP_REVISION`](../LLAMA_CPP_REVISION)。首次在
+本机准备依赖时运行（不会下载模型或修改系统）：
+
+```bash
+bash scripts/bootstrap_llama_cpp.sh
+```
+
 确认当前 llama.cpp Revision：
 
 ```bash
 git -C third_party/llama.cpp rev-parse HEAD
+cat LLAMA_CPP_REVISION
 ```
 
 ## 构建
 
 ```bash
-cmake -S cpp -B build_runtime_cuda_verify -DCMAKE_BUILD_TYPE=Release
+cmake -S cpp -B build_runtime_cuda_verify -DCMAKE_BUILD_TYPE=Release \
+  -DLLAMA_CPP_ROOT="$PWD/third_party/llama.cpp"
 cmake --build build_runtime_cuda_verify \
   --target block_prefix_components_test prefix_cache_manager_bench -j2
 ./build_runtime_cuda_verify/block_prefix_components_test

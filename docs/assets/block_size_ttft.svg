@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="260" viewBox="0 0 700 260" role="img" aria-label="Jetson 0.5B block-size TTFT p50 and p95">
+<style>text{font:14px sans-serif;fill:#202124}.s{font:12px sans-serif;fill:#5f6368}.p50{fill:#4285f4}.p95{fill:#fbbc04}</style>
+<text x="25" y="28">Jetson Orin Nano · Qwen2.5 0.5B Q4_K_M · TTFT (ms)</text><text class="s" x="25" y="48">reports/block_size_comparison.csv；Monolithic / Canonical / Cached 的 p50 与 p95</text>
+<text class="s" x="25" y="78">B16</text><rect class="p50" x="80" y="65" width="111" height="10"/><rect class="p95" x="80" y="78" width="398" height="10"/><text class="s" x="490" y="87">Cached 55.6 / 166.7</text>
+<text class="s" x="25" y="118">B32</text><rect class="p50" x="80" y="105" width="71" height="10"/><rect class="p95" x="80" y="118" width="300" height="10"/><text class="s" x="390" y="127">Cached 35.6 / 126.0</text>
+<text class="s" x="25" y="158">B64</text><rect class="p50" x="80" y="145" width="53" height="10"/><rect class="p95" x="80" y="158" width="204" height="10"/><text class="s" x="294" y="167">Cached 26.4 / 85.9</text>
+<text class="s" x="25" y="198">B128</text><rect class="p50" x="80" y="185" width="54" height="10"/><rect class="p95" x="80" y="198" width="219" height="10"/><text class="s" x="309" y="207">Cached 26.8 / 92.4</text>
+<rect class="p50" x="80" y="230" width="12" height="10"/><text class="s" x="98" y="239">p50</text><rect class="p95" x="145" y="230" width="12" height="10"/><text class="s" x="163" y="239">p95</text>
+</svg>

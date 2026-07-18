@@ -1,60 +1,22 @@
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
 .venv/
 venv/
 
-# Build
-build/
+# CMake / build
+/build/
+/build_runtime
+/build_runtime_cuda_verify
+/build_release_verify
+/build_public_polish/
+/cpp/build/
 cmake-build-*/
-*.o
-*.so
-*.a
-
-# Models
-models/
-*.gguf
-*.bin
-*.safetensors
-*.pt
-*.pth
-*.onnx
-*.engine
-
-# Outputs
-outputs/logs/*
-outputs/benchmark/*
-outputs/profiling/*
-outputs/reports/*
-
-# Keep output dirs
-!outputs/logs/.gitkeep
-!outputs/benchmark/.gitkeep
-!outputs/profiling/.gitkeep
-!outputs/reports/.gitkeep
-
-# Editor
-.vscode/
-.idea/
-
-# System
-.DS_Store
-
-# Third-party source code
-third_party/llama.cpp/
-third_party/*/build/
-
-# Local build artifacts
-build/
-build_runtime/
-cpp/build/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
-Makefile
 compile_commands.json
-
-# Object / binary artifacts
 *.o
 *.obj
 *.a
@@ -63,41 +25,29 @@ compile_commands.json
 *.dll
 *.dylib
 
-# Python cache
-__pycache__/
-*.pyc
-.pytest_cache/
+# Models
+/models/
+*.gguf
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.onnx
+*.engine
 
-# Runtime temporary files
+# Runtime outputs
+/outputs/
+diagnostics/llama_cpp_seq_share_probe/outputs/
+
+# Editor and local dependencies
+.vscode/
+.idea/
+/third_party/llama.cpp
+third_party/*/build/
+
+# Temporary files
+.DS_Store
+*.log
 *.tmp
 *.bak
 *~
-
-# Benchmark generated outputs
-outputs/benchmark/runs/
-outputs/benchmark/logs/
-outputs/benchmark/summary/*.csv
-
-# Profiling generated outputs
-outputs/profiling/
-
-# Quantization Pareto generated outputs
-outputs/quant_pareto/
-
-# Prompt Cache generated outputs
-outputs/prompt_cache/
-
-# KV sequence cache generated benchmark artifacts
-outputs/kv_sequence_cache/
-
-# Prefix Cache Manager generated benchmark artifacts
-outputs/prefix_cache_manager/
-
-diagnostics/llama_cpp_seq_share_probe/outputs
-
-# Release-local build, benchmark, and dependency artifacts
-/build_runtime
-/build_runtime_cuda_verify
-/build_release_verify
-/outputs/
-/third_party/llama.cpp
