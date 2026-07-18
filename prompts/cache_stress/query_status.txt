@@ -1,0 +1,1 @@
+Summarize the current checkpoint, the invariant that must hold, and the next read-only observation.

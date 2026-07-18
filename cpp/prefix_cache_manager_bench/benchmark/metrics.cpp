@@ -638,7 +638,10 @@ void append_performance_csv_request(
             << "evicted,admission_result,ttft_ms,prefix_prefill_ms,lookup_ms,seq_copy_ms,"
             << "suffix_prefill_ms,prefix_build_ms,query_eval_ms,decode_ms,total_request_ms,"
             << "generated_tokens,backend_actual,gpu_layers_offloaded,gr3d_mean,gr3d_max,"
-            << "ram_max_mib,temperature_max_c,power_mean_mw,structural_match\n";
+            << "ram_max_mib,temperature_max_c,power_mean_mw,structural_match,"
+            << "lookup_probe_result,source_seq_id,target_seq_id,worker_seq_id,"
+            << "evicted_seq_id,evicted_entry_id,evicted_count,evicted_tokens,"
+            << "promoted,fallback_to_uncached,worker_cleanup_pass,worker_remove_ms\n";
     }
 
     const auto blank = [&]() { ofs << ','; };
@@ -675,7 +678,19 @@ void append_performance_csv_request(
     // Backend and tegrastats are process-level observations. The sweep summarizer
     // joins them into the request-level aggregate after validating each process.
     blank(); blank(); blank(); blank(); blank(); blank(); blank();
-    ofs << (structural_match ? 1 : 0) << '\n';
+    ofs << (structural_match ? 1 : 0) << ',';
+    if (cached) {
+        ofs << prefix_match_type_to_string(cached->lookup_match_type) << ','
+            << cached->source_cache_seq_id << ',' << cached->target_cache_seq_id << ','
+            << cached->worker_seq_id << ',' << cached->evicted_seq_id << ','
+            << csv_escape(cached->evicted_hash) << ',' << cached->evicted_count << ','
+            << cached->evicted_tokens << ',' << (cached->partial_promoted ? 1 : 0) << ','
+            << (cached->fallback_to_uncached ? 1 : 0) << ','
+            << (cached->worker_remove_ok ? 1 : 0) << ',' << cached->worker_remove_ms;
+    } else {
+        for (int field = 0; field < 11; ++field) blank();
+    }
+    ofs << '\n';
 }
 
 void print_final_summary_begin(

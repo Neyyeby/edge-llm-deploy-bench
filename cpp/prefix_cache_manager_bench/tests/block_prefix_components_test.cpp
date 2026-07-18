@@ -38,6 +38,31 @@ std::vector<llama_token> make_tokens(int count) {
     return tokens;
 }
 
+std::vector<llama_token> make_variant_tokens(int variant, int count) {
+    std::vector<llama_token> tokens;
+    tokens.reserve(static_cast<size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        tokens.push_back(static_cast<llama_token>(10000 + variant * 997 + i * 11));
+    }
+    return tokens;
+}
+
+PrefixInsertReservation insert_ready(
+    PrefixCacheManager& manager,
+    const std::string& hash,
+    const std::vector<llama_token>& tokens,
+    llama_seq_id protected_seq_id = -1
+) {
+    PrefixInsertReservation reservation =
+        manager.reserve_entry(hash, tokens, protected_seq_id);
+    if (reservation.admitted) {
+        manager.update_after_build(
+            hash, tokens, 0.0, static_cast<llama_pos>(tokens.size() - 1));
+        manager.set_block_metadata(hash, 64, "stage-5.9-test");
+    }
+    return reservation;
+}
+
 void test_block_hash_chain_shapes() {
     const auto empty = build_block_hash_chain({}, 32, "model-a");
     expect(empty.full_block_count == 0, "empty has no blocks");
@@ -294,6 +319,135 @@ void test_short_block_prefix_bypasses_cache_admission() {
     manager.validate_invariants();
 }
 
+void test_stress_budget_and_sequence_recycling() {
+    PrefixCacheManager manager(2, 192);
+    const llama_seq_id worker = manager.worker_seq_id();
+    bool saw_seq_zero = false;
+    bool saw_seq_one = false;
+    int evictions = 0;
+    for (int request = 0; request < 300; ++request) {
+        manager.begin_request();
+        const std::string hash = "budget-" + std::to_string(request);
+        const auto reservation = insert_ready(
+            manager, hash, make_variant_tokens(request, 64));
+        expect(reservation.admitted, "long-loop entry is admitted after LRU eviction");
+        saw_seq_zero = saw_seq_zero || reservation.cache_seq_id == 0;
+        saw_seq_one = saw_seq_one || reservation.cache_seq_id == 1;
+        evictions += static_cast<int>(reservation.evicted_entries.size());
+        manager.record_complete_miss();
+        manager.validate_invariants();
+        expect(manager.size() <= 2, "long-loop entry budget never exceeded");
+        expect(manager.cached_tokens() <= 192, "long-loop token budget never exceeded");
+        expect(manager.worker_seq_id() == worker,
+               "worker sequence remains stable across cache sequence recycling");
+        expect(reservation.cache_seq_id != worker,
+               "cache and worker sequence IDs remain disjoint");
+    }
+    expect(saw_seq_zero && saw_seq_one, "both cache sequence IDs are used and recycled");
+    expect(evictions == 298, "two-entry long loop has deterministic eviction count");
+}
+
+void test_stress_source_protection_promotion_and_rollback() {
+    const auto source = make_variant_tokens(1, 128);
+    auto partial = source;
+    for (int index = 64; index < 128; ++index) partial[index] += 5000;
+
+    PrefixCacheManager single(1, 256);
+    single.begin_request();
+    const auto source_reservation = insert_ready(single, "source", source);
+    single.record_complete_miss();
+    expect(source_reservation.admitted, "source entry is admitted");
+    single.begin_request();
+    const auto lookup = single.find_longest_block_match(partial, 64, "stage-5.9-test");
+    expect(lookup.match_type == PrefixMatchType::PartialHit && lookup.matched_tokens == 64,
+           "source-protection request finds one reusable block");
+    const auto rejected = single.reserve_entry("partial", partial, lookup.matched_cache_seq_id);
+    expect(!rejected.admitted, "single-entry source protection rejects promotion");
+    expect(single.contains("source") && single.size() == 1,
+           "rejected promotion preserves its protected source");
+    single.validate_invariants();
+
+    PrefixCacheManager double_cache(2, 256);
+    double_cache.begin_request();
+    insert_ready(double_cache, "source", source);
+    double_cache.record_complete_miss();
+    double_cache.begin_request();
+    const auto promoted = double_cache.reserve_entry("partial", partial, 0);
+    expect(promoted.admitted, "two-entry budget reserves partial promotion");
+    expect(double_cache.cached_tokens() == 256, "promotion reservation consumes exact budget");
+    double_cache.rollback_insert("partial");
+    expect(double_cache.size() == 1 && double_cache.cached_tokens() == 128,
+           "rollback restores entry and token budgets");
+    const auto promoted_again = insert_ready(double_cache, "partial", partial, 0);
+    expect(promoted_again.admitted, "promotion succeeds after rollback recovery");
+    double_cache.record_partial_hit("source");
+    double_cache.validate_invariants();
+    expect(double_cache.size() == 2 && double_cache.cached_tokens() == 256,
+           "completed promotion remains within both budgets");
+}
+
+void test_stress_eviction_removes_old_entry() {
+    PrefixCacheManager manager(1, 128);
+    const auto first = make_variant_tokens(10, 128);
+    const auto second = make_variant_tokens(20, 128);
+    manager.begin_request();
+    insert_ready(manager, "first", first);
+    manager.record_complete_miss();
+    manager.begin_request();
+    const auto second_reservation = insert_ready(manager, "second", second);
+    manager.record_complete_miss();
+    expect(second_reservation.evicted_entries.size() == 1,
+           "single-entry churn evicts exactly one victim");
+    expect(second_reservation.evicted_entries[0].prefix_hash == "first",
+           "LRU eviction identity is deterministic");
+    expect(!manager.contains("first") && manager.contains("second"),
+           "evicted entry is removed from metadata");
+    manager.begin_request();
+    const auto lookup = manager.find_longest_block_match(first, 64, "stage-5.9-test");
+    expect(lookup.match_type == PrefixMatchType::Miss,
+           "evicted prefix cannot produce a stale hit");
+    manager.validate_invariants();
+}
+
+std::vector<std::string> deterministic_stress_decisions() {
+    PrefixCacheManager manager(2, 128);
+    std::vector<std::string> decisions;
+    decisions.reserve(500);
+    for (int request = 0; request < 500; ++request) {
+        const int variant = (request * 5 + 3) % 11;
+        const auto tokens = make_variant_tokens(variant, 64);
+        const std::string hash = "deterministic-" + std::to_string(variant);
+        manager.begin_request();
+        const auto lookup = manager.find_longest_block_match(
+            tokens, 64, "stage-5.9-test");
+        if (lookup.match_type == PrefixMatchType::FullHit) {
+            manager.record_full_hit(lookup.matched_prefix_hash);
+            decisions.push_back("full:" + hash + ":" +
+                                std::to_string(lookup.matched_cache_seq_id));
+        } else {
+            const auto reservation = insert_ready(manager, hash, tokens);
+            manager.record_complete_miss();
+            std::string victim = reservation.evicted_entries.empty()
+                ? "none" : reservation.evicted_entries[0].prefix_hash;
+            decisions.push_back("miss:" + hash + ":" + victim + ":" +
+                                std::to_string(reservation.cache_seq_id));
+        }
+        manager.validate_invariants();
+    }
+    return decisions;
+}
+
+void test_stress_500_decisions_are_repeatable() {
+    const auto first = deterministic_stress_decisions();
+    const auto second = deterministic_stress_decisions();
+    expect(first.size() == 500 && second.size() == 500,
+           "deterministic stress trace contains 500 decisions");
+    for (size_t index = 0; index < first.size(); ++index) {
+        expect(first[index] == second[index],
+               "deterministic decision and eviction sequence repeats exactly");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -303,6 +457,10 @@ int main() {
         test_longest_block_prefix();
         test_canonical_prefill_plan();
         test_short_block_prefix_bypasses_cache_admission();
+        test_stress_budget_and_sequence_recycling();
+        test_stress_source_protection_promotion_and_rollback();
+        test_stress_eviction_removes_old_entry();
+        test_stress_500_decisions_are_repeatable();
         std::cout << "[block prefix components] all " << checks
                   << " deterministic checks passed\n";
         return 0;

@@ -1,0 +1,1 @@
+Return a compact JSON object with keys checkpoint, invariant, observation, and status.

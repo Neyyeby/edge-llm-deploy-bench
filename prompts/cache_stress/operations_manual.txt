@@ -1,0 +1,2 @@
+STRESS STREAM {stream_id} / SECTION {section_id}
+This section defines a deterministic edge-inference operating procedure. Verify the model artifact, tokenizer identity, CUDA backend, context capacity, cache budget, request ordering, and cleanup status. Record observations before changing configuration. Treat structural invariants as hard gates and preserve failed evidence for audit.

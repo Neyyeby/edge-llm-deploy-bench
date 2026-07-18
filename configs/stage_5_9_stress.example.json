@@ -1,0 +1,23 @@
+{
+  "tokenizer": "/path/to/llama-tokenize",
+  "main": {
+    "model": "/path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+    "model_label": "qwen2.5-1.5b-q4_k_m",
+    "prefix_target": 2048,
+    "ctx": 16384,
+    "batch": 2048,
+    "ubatch": 512,
+    "threads": 4,
+    "ngl": 99
+  },
+  "boundary": {
+    "model": "/path/to/qwen2.5-3b-instruct-q4_k_m.gguf",
+    "model_label": "qwen2.5-3b-q4_k_m",
+    "prefix_target": 1024,
+    "ctx": 4096,
+    "batch": 1024,
+    "ubatch": 256,
+    "threads": 4,
+    "ngl": 99
+  }
+}

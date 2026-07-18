@@ -1,0 +1,2 @@
+INCIDENT STREAM {stream_id} / CHECKPOINT {section_id}
+Inspect device memory, swap activity, accelerator utilization, temperature, power, process RSS, sequence ownership, resident entry count, and cached token occupancy. Correlate changes with admission, promotion, rollback, eviction, and worker removal events. Do not infer a leak from one peak sample or from page-cache movement.
