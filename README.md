@@ -4,6 +4,7 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![C++](https://img.shields.io/badge/C%2B%2B-17-blue)
 ![Target](https://img.shields.io/badge/target-Jetson%20CUDA-76B900)
+[![CI](https://github.com/Neyyeby/edge-llm-deploy-bench/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Neyyeby/edge-llm-deploy-bench/actions/workflows/ci.yml)
 
 这是一个面向 Jetson 的 `llama.cpp` 块对齐前缀缓存（Block-Aligned Prefix Cache）评测与复现项目。它解决长公共前缀请求重复预填充的问题：将完整逻辑 Token 块索引为常驻缓存（Resident Cache）Entry，复用部分复制到 Worker Sequence，仅计算未命中的后缀。
 
