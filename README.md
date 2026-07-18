@@ -24,17 +24,23 @@ claimed to be bitwise or token-for-token identical across CUDA layouts.
 
 The frozen Stage 5.7 baseline contains the resident Block Cache implementation,
 Monolithic/Canonical/Cached performance paths, CUDA validation, deterministic
-component tests, and benchmark auditing tools. Project finalization validates
-B=64 on the full 28-request compatibility trace before considering broader
-model, long-prefix, or stress matrices.
+component tests, and benchmark auditing tools. Stage 5B has now evaluated that
+unchanged B=64 implementation on three local Qwen2.5 Q4_K_M sizes and
+tokenizer-calibrated 512/1024/2048-token prefixes.
 
 Final project-level conclusions remain intentionally open:
 
 - `TODO_B64_FULL_COMPATIBILITY`
-- `TODO_MULTIMODEL_RESULTS`
-- `TODO_LONG_PREFIX_RESULTS`
 - `TODO_STRESS_RESULTS`
 - `TODO_FINAL_RECOMMENDATION`
+
+Stage 5B completed all 81 formal CUDA Cases: 0.5B, 1.5B, and 3B Q4_K_M × three
+prefix targets × three isolated paths × three repeats. All selected models
+loaded with full CUDA offload and reached a stable 2048-token prefix. The matrix
+uses deterministic technical documents, observed reuse buckets, isolated
+performance processes, and a per-model compatibility smoke. See
+[Results](docs/results.md) for the bounded measurements; no stress or universal
+deployment recommendation is implied.
 
 ## Repository boundaries
 

@@ -59,3 +59,14 @@ metrics under compatibility policy.
 The implementation deliberately does not include a radix tree, physical block
 pool, PagedAttention, externalized state cache, alternative sampler, or changes
 to `third_party/llama.cpp`.
+
+## Evaluation tooling
+
+Stage 5B adds only test-plane tooling: an offline per-model tokenizer
+calibrator; a deterministic 14-request Full/25/50/75%-Partial/Miss/Eviction
+trace; a tmux-safe Pilot, compatibility, warmup, performance, thermal, and
+resume runner; and a summarizer for dynamic layer counts, reuse buckets,
+repeat CV, resources, and OOM/fallback reporting.
+
+Generated model-specific prompts and absolute-path model configuration live in
+`outputs/` and are not part of the implementation commit.

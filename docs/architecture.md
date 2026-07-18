@@ -101,3 +101,21 @@ dedicated ID immediately after that range. Promotion, rollback, source
 protection, token occupancy, and worker removal are checked as structural
 invariants. Physical CUDA KV allocation remains runtime-controlled, so equal
 logical sequences can still have layout-dependent numerical differences.
+
+## Multi-model evaluation plane
+
+The evaluation plane is outside the frozen cache data plane. Each model's own
+tokenizer creates model-specific text artifacts, isolated processes execute the
+three paths, and results are joined only after CUDA and structural gates.
+
+```mermaid
+flowchart LR
+  Templates[Deterministic technical templates] --> Calibrate[Per-model tokenizer calibration]
+  Calibrate --> Workloads[512 / 1024 / 2048 workloads]
+  Workloads --> Pilot[Per-model CUDA pilot]
+  Pilot --> Compat[B64 compatibility smoke]
+  Pilot --> Paths[Monolithic / Canonical / Cached]
+  Compat --> Audit[Correctness and offload audit]
+  Paths --> Audit
+  Audit --> Aggregate[Model × prefix × reuse summaries]
+```

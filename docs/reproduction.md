@@ -64,3 +64,42 @@ mismatch IDs, and structural results. Only audited aggregates belong in
 Use `scripts/run_stage_5_7_block_gpu_performance_sweep.sh` only for the
 documented isolated performance workflow. Project finalization must not rerun a
 performance sweep merely to improve observed numbers.
+
+## Multi-model configuration and run
+
+Copy `configs/stage_5_8_models.example.json` into an ignored output directory
+and fill paths only for GGUF files already present. Record missing requested
+scales; do not download or substitute them.
+
+```bash
+python3 scripts/generate_stage_5_8_long_prefix_workload.py \
+  --model /path/to/model.gguf --model-id qwen2.5-size-quant \
+  --target-prefix-tokens 1024 --block-size 64 \
+  --tokenizer /path/to/llama-tokenize \
+  --output-dir outputs/stage_5_8_multimodel_long_prefix/generated_workloads/model/1024
+
+tmux new-session -d -s edgellm-multimodel \
+  "bash scripts/run_stage_5_8_multimodel_long_prefix.sh \
+    --models-config outputs/stage_5_8_multimodel_long_prefix/models.local.json \
+    --prefix-lengths 512,1024,2048 --repeats 3 --block-size 64 \
+    --output-dir outputs/stage_5_8_multimodel_long_prefix \
+    --cooldown-seconds 20 --temperature-stop 75 --temperature-resume 65 --resume \
+    > outputs/stage_5_8_multimodel_long_prefix/runner.log 2>&1"
+```
+
+Local configuration, calibrated workloads, manifests, CSVs, tegrastats, and
+runner metadata are evidence outputs and must not be committed.
+
+The model configuration supplies the baseline batch shape. Because this
+benchmark requires one-shot semantic-prefix ingestion, the runner records and
+uses `batch=max(configured_batch, maximum_actual_prefix_tokens)` while keeping
+the configured micro-batch. This includes allowed tokenizer-calibration error;
+for example, a 2049-token calibrated variant is not forced into batch 2048.
+This avoids misreporting a `prefix exceeds n_batch` configuration rejection as
+OOM or a Cache failure.
+
+The runner also ensures the context can hold the maximum actual worker prefix,
+the requested two-entry cache budget, and worker/query safety guard. It rounds
+that minimum up to 1024-token units and records the effective context per Case.
+For the calibrated 2048 workload this yields ctx 7168; keeping ctx 4096 would
+leave only 1889 cache tokens and correctly reject every 2048-token admission.

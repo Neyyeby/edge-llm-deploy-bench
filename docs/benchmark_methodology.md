@@ -79,3 +79,32 @@ layout from a clean context even when logical tokens and positions agree.
 Results apply only to the documented model, trace, batch shape, device state,
 and runtime revision. Cross-device or cross-model recommendations require their
 own controlled matrices.
+
+## Multi-model and long-prefix design
+
+Models are selected from the local GGUF inventory, preferring Qwen2.5 Q4_K_M
+at each requested scale. Quantization, layers, native context, tokenizer,
+loadability, and actual offload are recorded separately; a missing scale is not
+replaced by another family.
+
+Targets are 512, 1024, and 2048 tokens. The generator uses the target model's
+tokenizer and rejects lengths outside ±5%. Its 14-request trace contains A
+Miss/Full, A-derived 75/50/25% Partial candidates with A promotions between
+them, independent B/C/D entries, eviction, post-eviction revisit, and two
+repeated sub-block prefixes. The generator compares complete A/partial token-ID
+streams so concatenation-boundary token merges cannot silently remove a B=64
+block. Partial acceptance uses observed reuse ranges 0.17–0.33, 0.42–0.58,
+and 0.67–0.83.
+
+Every model first executes 512-token Monolithic, Canonical, and Cached pilots.
+A 1024-token compatibility smoke records the correctness layers. Formal testing
+starts only after model-load, CUDA-buffer, offload, structural, memory, and
+thermal gates pass. Full CUDA and mixed offload remain separate classes.
+The logical batch is raised to at least the prefix target and recorded per
+Case; configured micro-batch values remain model-specific. A 3B 2048-token
+capacity pilot must pass before that model enters its formal matrix.
+
+Results group by model, size, quantization, prefix target, actual tokens, path,
+hit type, reuse bucket, repeat, and offload class. Empty buckets are N/A. Core
+combinations report mean, median, standard deviation, CV, min, max, p50, and
+p95; only combinations above 5% core TTFT CV receive Repeat 4/5.
