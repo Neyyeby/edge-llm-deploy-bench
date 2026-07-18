@@ -10,12 +10,34 @@ Monolithic/Canonical/Cached 性能路径隔离，并显式报告功能与数值 
 
 ## B=64 完整 Compatibility
 
-`TODO_B64_FULL_COMPATIBILITY`
+Stage 5A 使用 Qwen2.5 0.5B Q4_K_M、B=64、28 请求、三次新 CUDA 进程。每次均为
+Orin CUDA 25/25 Full Offload、无 CPU fallback、结构通过且请求级决策完全重复。
 
-完成后，本节将报告完整 28-request Trace 的三个新进程 Repeat，包括
-Full/Partial/Miss 数量、结构通过、First-token 与 Exact-sequence Rate、Common-prefix
-Ratio、最大和平均 Logit 差、Mismatch ID、Sensitive-prompt Variant、Repeatability、
-CUDA Gate、GR3D、RAM 与温度。审计完成前不填入数值。
+| 路径对 | First-token | Exact Sequence | Common-prefix | Max / Mean Logit Diff |
+|---|---:|---:|---:|---:|
+| Clean / Resident | 0.892857 | 0.750000 | 0.848214 | 2.079790 / 0.146536 |
+| Resident / Cached | 0.928571 | 0.857143 | 0.901786 | 1.855280 / 0.094462 |
+| Clean / Cached | 0.964286 | 0.857143 | 0.937500 | 1.127700 / 0.111015 |
+
+Full/Partial/Miss 为 7/9/12；Clean/Cached mismatch request 为 `3;7;12;27`。这证明
+结构正确性与同布局重复性，不证明不同 Resident CUDA 布局逐 Token 一致。GR3D mean/max
+为 63.028%/99%，RAM max 为 5401 MiB，最高温度 56.906°C。
+
+## Block Size 最终总表
+
+Stage 5.7 Phase 4C 在 0.5B Q4_K_M 的 28-request Full Trace 上完成 B16/B32/B64/B128、
+三路径、三 Repeat 的 36 个有效 CUDA 运行。Compatibility 为已知 Functional
+Compatibility 测量，B64 的完整 28-request 结果见上一节。
+
+| B | Monolithic p50/p95 | Canonical p50/p95 | Cached p50/p95 | Same-plan | Deployment | Functional Compatibility |
+|---:|---:|---:|---:|---:|---:|---|
+| 16 | 55.475 / 74.342 | 138.976 / 198.833 | 55.626 / 166.743 | 1.820x | 0.734x | Full：C/K sequence 0.821429 |
+| 32 | 57.562 / 73.911 | 104.828 / 139.308 | 35.573 / 125.972 | 1.696x | 0.960x | Full：C/K sequence 0.857143 |
+| 64 | 55.295 / 74.293 | 78.362 / 103.368 | 26.425 / 85.861 | 1.713x | 1.315x | Mini：C/K sequence 0.750000；完整 B64 见上表 |
+| 128 | 55.283 / 73.717 | 64.297 / 91.571 | 26.760 / 92.361 | 1.336x | 1.200x | Mini：C/K sequence 0.875000 |
+
+B64 的 p95 低于其余三种 B，并且在该 Trace 下取得最高 Deployment Speedup；但 p95 仍
+可能高于 Monolithic，B16/B32 的 Deployment 分别为 0.734x/0.960x，不能只展示 Full Hit。
 
 ## 多模型矩阵
 
@@ -140,7 +162,17 @@ Warmup 尝试，最终统计只选择 6 个有效正式 Case。
 
 ## 最终推荐
 
-`TODO_FINAL_RECOMMENDATION`
+### 结论与默认候选
 
-最终推荐必须区分同计划加速比与部署加速比，保留 Miss Penalty 和 Compatibility 差异，
-并明确模型、设备和 Trace 边界。候选方案不能被表述为通用最优 Block Size。
+核心算法在已测 Jetson CUDA 配置中有效：所有正式矩阵通过结构、预算、Sequence ID、
+Worker Cleanup 与 CUDA 门禁；Stage 5C 未发现 suspected memory leak。模型越大、前缀越
+长时，Cache 管理开销相对比例更低，Full Hit 的绝对节省更明显。
+
+B=64 是 Jetson Orin Nano、Qwen2.5 Q4_K_M、当前 llama.cpp、Greedy 与既定
+Full/Partial/Miss Trace 下的默认候选，而不是跨设备通用最优。0.5B Full Trace 的
+Deployment/Same-plan 为约 1.315x/1.713x；长前缀矩阵中的 Deployment 为 0.5B
+1.17–1.20x、1.5B 1.32–1.35x、3B 1.41–1.43x。
+
+必须同时保留以下边界：Miss、Entry Build 与 Eviction 会拉高 p95/p99；Hotset p50 很低
+但 p95 受 Miss 主导；Churn 用于验证稳定性而不是平均延迟优势；跨 Resident Layout 的
+Functional/Numerical Compatibility 不是恒等式。完整可审计汇总位于 `reports/`。
