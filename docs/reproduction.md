@@ -1,15 +1,15 @@
-# Reproduction Guide
+# 复现指南
 
-## Prerequisites
+## 前置条件
 
-- Jetson Orin with a working CUDA-enabled llama.cpp build
-- The documented Qwen2.5 0.5B Q4_K_M GGUF model
-- `tegrastats`, CMake, a C++ toolchain, Python 3, and tmux
-- Sufficient writable space for isolated build and output directories
+- 可正常使用 CUDA-enabled llama.cpp 的 Jetson Orin
+- 文档所列 Qwen2.5 Q4_K_M GGUF 模型
+- `tegrastats`、CMake、C++ Toolchain、Python 3 和 tmux
+- 可写的隔离构建与输出空间
 
-Models and generated evidence must remain outside Git commits.
+模型和生成证据必须留在 Git 提交之外。
 
-## Build
+## 构建
 
 ```bash
 cmake -S cpp -B build_runtime_cuda_verify -DCMAKE_BUILD_TYPE=Release
@@ -18,13 +18,13 @@ cmake --build build_runtime_cuda_verify \
 ./build_runtime_cuda_verify/block_prefix_components_test
 ```
 
-The expected component-test count for the frozen Stage 5.7 baseline is 226.
-Do not rebuild the benchmark while a compatibility process is running.
+冻结 Stage 5.7 基线的组件测试数量为 226。Stage 5C 加入无模型长循环审计后数量为
+2242，另有 4 项 Python Stress Harness 测试。Compatibility 或正式 Stress 进程运行时
+不得重建 Benchmark。
 
-## B=64 full compatibility command shape
+## B=64 完整 Compatibility 命令形态
 
-Run each repeat in a new process with an independent CSV, runtime log, and
-tegrastats log:
+每个 Repeat 使用新进程以及独立 CSV、Runtime Log 和 tegrastats Log：
 
 ```bash
 ./build_runtime_cuda_verify/prefix_cache_manager_bench \
@@ -44,32 +44,29 @@ tegrastats log:
   --case-name b64_full_compat --repeat-id N
 ```
 
-Use tmux as the task owner, not a bare shell background process. Record the
-session name, start time, pane/runner PID, branch, commit, and output directory.
-Terminate and `wait` the dedicated tegrastats PID after every repeat.
+使用 tmux 管理任务，不以普通后台 Shell 作为主任务。记录 Session Name、Start Time、
+Pane/Runner PID、Branch、Commit 和 Output Directory。每个 Repeat 后停止并 `wait`
+专用 tegrastats PID。
 
-## Per-repeat audit
+## 每 Repeat 审计
 
-Verify 28 ordered request rows, CUDA/Orin/25-layer evidence, no CPU fallback,
-structural and compatibility pass, finite values, block alignment, cache-token
-budget, legal sequence IDs, worker cleanup, and nonzero GR3D activity.
+验证 28 个有序请求行、CUDA/Orin/Layer 证据、无 CPU Fallback、结构与 Compatibility
+通过、数值有限、Block Alignment、Cache Token Budget、合法 Sequence ID、Worker
+Cleanup 和 GR3D 非零。
 
-Across three repeats compare request order, Full/Partial/Miss classifications,
-sequence IDs, eviction identity/order, generated tokens, logit metrics,
-mismatch IDs, and structural results. Only audited aggregates belong in
-[Results](results.md); raw outputs and logs remain untracked.
+三个 Repeat 之间比较请求顺序、Full/Partial/Miss 分类、Sequence ID、Eviction
+Identity/Order、Generated Token、Logit 指标、Mismatch ID 和结构结果。只有审计后的
+聚合结果进入[结果](results.md)；Raw 输出和日志保持未跟踪。
 
-## Performance reproduction
+## 性能复现
 
-Use `scripts/run_stage_5_7_block_gpu_performance_sweep.sh` only for the
-documented isolated performance workflow. Project finalization must not rerun a
-performance sweep merely to improve observed numbers.
+`scripts/run_stage_5_7_block_gpu_performance_sweep.sh` 仅用于文档所述隔离性能流程。
+项目收口不得为了改善观测数值而重跑 Performance Sweep。
 
-## Multi-model configuration and run
+## 多模型配置与运行
 
-Copy `configs/stage_5_8_models.example.json` into an ignored output directory
-and fill paths only for GGUF files already present. Record missing requested
-scales; do not download or substitute them.
+将 `configs/stage_5_8_models.example.json` 复制到被忽略的输出目录，只填写本地已有
+GGUF 路径。记录缺失规模，不下载或替换模型。
 
 ```bash
 python3 scripts/generate_stage_5_8_long_prefix_workload.py \
@@ -87,19 +84,42 @@ tmux new-session -d -s edgellm-multimodel \
     > outputs/stage_5_8_multimodel_long_prefix/runner.log 2>&1"
 ```
 
-Local configuration, calibrated workloads, manifests, CSVs, tegrastats, and
-runner metadata are evidence outputs and must not be committed.
+本地配置、校准 Workload、Manifest、CSV、tegrastats 和 Runner Metadata 均为证据输出，
+不得提交。
 
-The model configuration supplies the baseline batch shape. Because this
-benchmark requires one-shot semantic-prefix ingestion, the runner records and
-uses `batch=max(configured_batch, maximum_actual_prefix_tokens)` while keeping
-the configured micro-batch. This includes allowed tokenizer-calibration error;
-for example, a 2049-token calibrated variant is not forced into batch 2048.
-This avoids misreporting a `prefix exceeds n_batch` configuration rejection as
-OOM or a Cache failure.
+模型配置提供基础 Batch Shape。单次 Semantic Prefix Ingestion 要求 Runner 记录并使用
+`batch=max(configured_batch, maximum_actual_prefix_tokens)`，Micro-batch 保持配置值。
+例如校准后为 2049 Token 的前缀不会被强制塞入 Batch 2048，避免把 `prefix exceeds
+n_batch` 配置拒绝错误报告为 OOM 或 Cache 失败。
 
-The runner also ensures the context can hold the maximum actual worker prefix,
-the requested two-entry cache budget, and worker/query safety guard. It rounds
-that minimum up to 1024-token units and records the effective context per Case.
-For the calibrated 2048 workload this yields ctx 7168; keeping ctx 4096 would
-leave only 1889 cache tokens and correctly reject every 2048-token admission.
+Runner 还确保 Context 能容纳实际最大 Worker Prefix、请求的 Cache Budget 和
+Worker/Query Safety Guard，并将最小值向上取整到 1024 Token。校准后的 2048 Workload
+使用 ctx 7168；ctx 4096 只留下 1889 个有效 Cache Token，会正确拒绝全部 2048 Token
+Admission。
+
+## Stress 复现
+
+将 `configs/stage_5_9_stress.example.json` 复制到 `outputs/` 并填写本地路径。主 Runner
+必须由 `edgellm-cache-stress` tmux Session 管理；以下仅展示单场景命令形态：
+
+```bash
+STAGE5C_TOKENIZER=/path/to/llama-tokenize \
+bash scripts/run_stage_5_9_cache_stress.sh \
+  --model /path/to/qwen2.5-1.5b-instruct-q4_k_m.gguf \
+  --model-label qwen2.5-1.5b-q4_k_m \
+  --prefix-target 2048 --scenario hotset --repeats 2 --block-size 64 \
+  --output-dir outputs/stage_5_9_cache_stress \
+  --temperature-stop 75 --temperature-resume 65 \
+  --cooldown-seconds 20 --resume
+```
+
+依次执行 `hotset`、`churn` 和 3B `boundary` 后，且确认没有正式 Case 在运行，再执行：
+
+```bash
+python3 scripts/summarize_stage_5_9_cache_stress.py \
+  --input-dir outputs/stage_5_9_cache_stress \
+  --output-dir outputs/stage_5_9_cache_stress/summary
+```
+
+每个正式进程使用独立 tegrastats 与 RSS Sampler，均按 PID 清理。不得在正式 Case
+期间运行汇总器、扫描 Raw CSV、修改系统 Swap/nvpmodel/风扇或启用 jetson_clocks。

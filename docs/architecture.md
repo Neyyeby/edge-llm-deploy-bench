@@ -1,121 +1,121 @@
-# Block Prefix Cache Architecture
+# 块前缀缓存架构
 
-## System overview
+## 系统概览
 
-The data plane keeps one model, one unified KV context, several resident cache
-sequences, and one worker sequence. Logical blocks identify reusable prefix
-ranges; they are not physical KV pages.
+数据平面持有一个模型、一个统一 KV Context、若干常驻 Cache Sequence 和一个
+Worker Sequence。逻辑块用于标识可复用前缀范围，并不是物理 KV Page。
 
 ```mermaid
 flowchart LR
-  Req[Request prefix + query] --> Plan[Canonical block plan]
-  Plan --> Lookup[Longest block-prefix lookup]
+  Req[请求前缀与 Query] --> Plan[规范化分块计划]
+  Plan --> Lookup[最长块前缀查找]
   Lookup --> Manager[PrefixCacheManager]
-  Manager --> Index[Block hash-chain index]
-  Manager --> Policy[LRU + admission + eviction]
-  Lookup --> Copy[Range-bounded seq_copy]
-  Copy --> Worker[Worker sequence]
-  Plan --> Suffix[Unmatched suffix prefill]
+  Manager --> Index[Block Hash Chain 索引]
+  Manager --> Policy[LRU、Admission 与 Eviction]
+  Lookup --> Copy[限定范围的 seq_copy]
+  Copy --> Worker[Worker Sequence]
+  Plan --> Suffix[未命中后缀预填充]
   Suffix --> Worker
-  Worker --> Query[Query eval + greedy decode]
-  Worker --> Promote[Promote or rollback]
+  Worker --> Query[Query Eval 与 Greedy Decode]
+  Worker --> Promote[Promotion 或 Rollback]
   Promote --> Manager
 ```
 
-## Block identity and lookup
+## 块标识与查找
 
-Only `floor(prefix_tokens / block_size)` complete blocks participate in the
-index. Each chained hash includes the namespace, block size, parent hash,
-token IDs, and token count. Hash hits are followed by exact token verification.
+只有 `floor(prefix_tokens / block_size)` 个完整块参与索引。链式 Hash 包含
+namespace、block size、parent hash、Token ID 和 Token 数。Hash 命中后还会执行
+精确 Token 校验。
 
 ```mermaid
 flowchart TD
-  P[Incoming prefix] --> Split[Split into complete blocks + remainder]
-  Split --> H1[Hash block 1 with namespace]
-  H1 --> H2[Hash block 2 with parent hash]
-  H2 --> HN[Continue hash chain]
-  HN --> Probe[Probe deepest candidate first]
-  Probe --> Verify{Stored tokens equal?}
-  Verify -- no --> Shorter[Try shorter complete-block prefix]
+  P[输入前缀] --> Split[拆分完整块与 Remainder]
+  Split --> H1[使用 Namespace 计算第一个块 Hash]
+  H1 --> H2[使用 Parent Hash 计算第二个块]
+  H2 --> HN[继续构建 Hash Chain]
+  HN --> Probe[从最深候选开始探测]
+  Probe --> Verify{存储 Token 是否一致}
+  Verify -- 否 --> Shorter[尝试更短的完整块前缀]
   Shorter --> Probe
-  Verify -- yes --> Match[Longest verified block match]
-  Probe -- none --> Miss[Complete miss]
+  Verify -- 是 --> Match[最长已校验块匹配]
+  Probe -- 无候选 --> Miss[完全未命中]
 ```
 
-Prefixes shorter than one block remain uncached misses. A remainder is
-evaluated but never creates an independently reusable block.
+短于一个块的前缀始终是未缓存 Miss。Remainder 会被计算，但不会独立形成可复用块。
 
-## Full, partial, and miss paths
+## Full、Partial 与 Miss 路径
 
-- Full Hit copies the complete resident prefix and evaluates the query.
-- Partial Hit copies only the verified complete-block range, evaluates the
-  unmatched suffix canonically, then promotes the completed entry.
-- Miss evaluates the complete canonical prefix and may admit it if it contains
-  at least one cacheable block and satisfies policy/budget constraints.
+- Full Hit：复制完整常驻前缀，然后计算 Query。
+- Partial Hit：只复制已校验的完整块范围，以规范化位置计算未命中后缀，再将完成的
+  Entry 提升为常驻状态。
+- Miss：计算完整规范化前缀；前缀至少包含一个可缓存块且满足策略与预算时才 Admission。
 
 ```mermaid
 sequenceDiagram
-  participant R as Request
-  participant I as Block index
-  participant C as Resident cache seq
-  participant W as Worker seq
-  participant M as Cache manager
-  R->>I: longest verified block-prefix lookup
-  I-->>R: Partial Hit (matched blocks K)
-  R->>C: protect source sequence
+  participant R as 请求
+  participant I as Block Index
+  participant C as 常驻 Cache Sequence
+  participant W as Worker Sequence
+  participant M as Cache Manager
+  R->>I: 查找最长已校验块前缀
+  I-->>R: Partial Hit，匹配 K 个块
+  R->>C: 保护 Source Sequence
   C->>W: seq_copy [0, K × B)
-  R->>W: prefill unmatched suffix
-  R->>W: query eval and decode
-  R->>M: promote worker target
-  M-->>R: commit or rollback metadata
+  R->>W: 预填充未命中后缀
+  R->>W: Query Eval 与 Decode
+  R->>M: 提升 Worker Target
+  M-->>R: Commit 或 Rollback Metadata
 ```
 
-## Cache entry lifecycle
+## Cache Entry 生命周期
 
-Admission reserves a target sequence before mutation. Source entries used by a
-Partial Hit are protected from eviction. Any runtime failure rolls the target
-back and clears the worker.
+Admission 在修改前预留 Target Sequence。Partial Hit 使用的 Source Entry 不参与
+Eviction。任何 Runtime 失败都会回滚 Target 并清理 Worker。
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Candidate: verified request prefix
-  Candidate --> Bypassed: no complete block
-  Candidate --> Rejected: admission/budget rejection
-  Candidate --> Reserved: target seq reserved
-  Reserved --> Building: copy + suffix prefill
-  Building --> Resident: promote and commit
-  Building --> RolledBack: runtime/validation failure
-  Resident --> Touched: cache hit
-  Touched --> Resident: update LRU
-  Resident --> Evicted: LRU policy needs capacity
+  [*] --> Candidate: 已校验请求前缀
+  Candidate --> Bypassed: 不含完整块
+  Candidate --> Rejected: Admission 或预算拒绝
+  Candidate --> Reserved: 预留 Target Seq
+  Reserved --> Building: Copy 与后缀 Prefill
+  Building --> Resident: Promotion 与 Commit
+  Building --> RolledBack: Runtime 或验证失败
+  Resident --> Touched: Cache Hit
+  Touched --> Resident: 更新 LRU
+  Resident --> Evicted: LRU 需要释放容量
   Bypassed --> [*]
   Rejected --> [*]
   RolledBack --> [*]
   Evicted --> [*]
 ```
 
-## Ownership and sequence layout
+## 所有权与 Sequence 布局
 
-Cache sequence IDs are bounded by `max_cache_entries`; the worker uses the
-dedicated ID immediately after that range. Promotion, rollback, source
-protection, token occupancy, and worker removal are checked as structural
-invariants. Physical CUDA KV allocation remains runtime-controlled, so equal
-logical sequences can still have layout-dependent numerical differences.
+Cache Sequence ID 的范围由 `max_cache_entries` 限定，Worker 使用紧随其后的专用
+ID。Promotion、Rollback、Source Protection、Token Occupancy 和 Worker Removal
+均作为结构不变量验证。物理 CUDA KV 分配仍由 Runtime 控制，因此逻辑 Token 与
+Position 相同的 Sequence 仍可能出现与布局相关的数值差异。
 
-## Multi-model evaluation plane
+## 多模型评测平面
 
-The evaluation plane is outside the frozen cache data plane. Each model's own
-tokenizer creates model-specific text artifacts, isolated processes execute the
-three paths, and results are joined only after CUDA and structural gates.
+评测平面位于冻结的 Cache 数据平面之外。每个模型使用自身 tokenizer 生成专属文本
+产物；隔离进程执行三条路径；只有通过 CUDA 与结构门禁的数据才参与联合汇总。
 
 ```mermaid
 flowchart LR
-  Templates[Deterministic technical templates] --> Calibrate[Per-model tokenizer calibration]
-  Calibrate --> Workloads[512 / 1024 / 2048 workloads]
-  Workloads --> Pilot[Per-model CUDA pilot]
-  Pilot --> Compat[B64 compatibility smoke]
-  Pilot --> Paths[Monolithic / Canonical / Cached]
-  Compat --> Audit[Correctness and offload audit]
+  Templates[确定性技术模板] --> Calibrate[按模型执行 Tokenizer 校准]
+  Calibrate --> Workloads[512、1024、2048 Workload]
+  Workloads --> Pilot[每模型 CUDA Pilot]
+  Pilot --> Compat[B64 Compatibility Smoke]
+  Pilot --> Paths[Monolithic、Canonical、Cached]
+  Compat --> Audit[正确性与 Offload 审计]
   Paths --> Audit
-  Audit --> Aggregate[Model × prefix × reuse summaries]
+  Audit --> Aggregate[Model × Prefix × Reuse 汇总]
 ```
+
+## 稳定性与 Churn 评测平面
+
+Stage 5C 只在外围增加确定性 Stress Trace、请求级结构审计、RSS/tegrastats 采样和
+趋势汇总。Hotset、Churn 与 3B Boundary 每个 Repeat 都使用新进程和空 Cache；
+Stress Harness 不改变 Block Hash、查找、LRU、Admission、Eviction 或 Worker 生命周期。
